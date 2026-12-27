@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import YahooFinance from "yahoo-finance2";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
@@ -93,6 +94,13 @@ async function fetchMetalInrPerOz(symbol: "XAU" | "XAG"): Promise<{ priceOz: num
 }
 
 export async function POST(req: NextRequest) {
+  if (isSupabaseConfigured()) {
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getClaims();
+    if (!data?.claims) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+  }
   try {
     const body = (await req.json()) as { items?: QuoteRequestItem[] };
     const items = Array.isArray(body?.items) ? body.items : [];

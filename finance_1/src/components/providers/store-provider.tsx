@@ -25,6 +25,7 @@ import type {
   Goal,
   ImportBatch,
   Liability,
+  Member,
   RecurringPayment,
   SipPlanItem,
   Transaction,
@@ -36,6 +37,14 @@ import { useToast } from "./toast-provider";
 interface StoreContextValue {
   state: AppState;
   hydrated: boolean;
+  // Multi-profile
+  members: Member[];
+  activeProfileId: string;
+  setActiveProfileId: (profileId: string) => void;
+  addMember: (input: { name: string; color: string; emoji?: string }) => Member;
+  updateMember: (id: string, patch: Partial<Pick<Member, "name" | "color" | "emoji" | "avatarUrl" | "signedAvatarUrl">>) => void;
+  deleteMember: (id: string) => boolean;
+  reorderMembers: (orderedIds: string[]) => void;
   // Derived KPIs in base currency
   totalAssets: number;
   totalLiabilities: number;
@@ -138,36 +147,156 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
 
+  const members = useMemo<Member[]>(() => {
+    if (state.members && state.members.length > 0) return state.members;
+    return [
+      {
+        id: "member_default",
+        name: "Me",
+        color: "#1e6f43",
+        isDefault: true,
+        sortOrder: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+  }, [state.members]);
+
+  const activeProfileId = state.activeProfileId || "all";
+  const defaultMemberId = members.find((m) => m.isDefault)?.id ?? members[0]!.id;
+  const writeProfileId =
+    activeProfileId === "all" ? defaultMemberId : activeProfileId;
+
+  const matchesProfile = useCallback(
+    (itemProfileId?: string) => {
+      if (activeProfileId === "all") return true;
+      return (itemProfileId ?? defaultMemberId) === activeProfileId;
+    },
+    [activeProfileId, defaultMemberId]
+  );
+
+  const setActiveProfileId = useCallback((profileId: string) => {
+    setState((prev) => ({ ...prev, activeProfileId: profileId }));
+  }, []);
+
+  const addMember = useCallback(
+    (input: { name: string; color: string; emoji?: string }) => {
+      const created: Member = {
+        id: generateId("mem"),
+        name: input.name.trim() || "Member",
+        color: input.color,
+        emoji: input.emoji || undefined,
+        isDefault: false,
+        sortOrder: members.length,
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => {
+        const baseList =
+          prev.members && prev.members.length > 0 ? prev.members : members;
+        return { ...prev, members: [...baseList, created] };
+      });
+      toast({ title: `Added profile "${created.name}"`, variant: "success" });
+      return created;
+    },
+    [members, toast]
+  );
+
+  const updateMember = useCallback(
+    (
+      id: string,
+      patch: Partial<
+        Pick<Member, "name" | "color" | "emoji" | "avatarUrl" | "signedAvatarUrl">
+      >
+    ) => {
+      setState((prev) => {
+        const baseList =
+          prev.members && prev.members.length > 0 ? prev.members : members;
+        return {
+          ...prev,
+          members: baseList.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+        };
+      });
+    },
+    [members]
+  );
+
+  const deleteMember = useCallback(
+    (id: string) => {
+      if (members.length <= 1) {
+        toast({
+          title: "Cannot delete last profile",
+          description: "At least one profile must remain.",
+          variant: "warning",
+        });
+        return false;
+      }
+      setState((prev) => {
+        const baseList =
+          prev.members && prev.members.length > 0 ? prev.members : members;
+        const remaining = baseList.filter((m) => m.id !== id);
+        return {
+          ...prev,
+          members: remaining,
+          activeProfileId:
+            prev.activeProfileId === id ? "all" : prev.activeProfileId,
+        };
+      });
+      toast({ title: "Profile removed", variant: "default" });
+      return true;
+    },
+    [members, toast]
+  );
+
+  const reorderMembers = useCallback(
+    (orderedIds: string[]) => {
+      setState((prev) => {
+        const baseList =
+          prev.members && prev.members.length > 0 ? prev.members : members;
+        const byId = new Map(baseList.map((m) => [m.id, m]));
+        const next: Member[] = [];
+        orderedIds.forEach((id, idx) => {
+          const item = byId.get(id);
+          if (item) next.push({ ...item, sortOrder: idx });
+        });
+        return { ...prev, members: next };
+      });
+    },
+    [members]
+  );
+
   const totalAssets = useMemo(
     () =>
-      state.assets.reduce(
-        (sum, a) =>
-          sum +
-          convertCurrency(
-            getEffectiveAssetValue(a),
-            a.currency,
-            baseCurrency,
-            fxRates
-          ),
-        0
-      ),
-    [state.assets, baseCurrency, fxRates]
+      state.assets
+        .filter((a) => matchesProfile(a.profileId))
+        .reduce(
+          (sum, a) =>
+            sum +
+            convertCurrency(
+              getEffectiveAssetValue(a),
+              a.currency,
+              baseCurrency,
+              fxRates
+            ),
+          0
+        ),
+    [state.assets, matchesProfile, baseCurrency, fxRates]
   );
 
   const totalLiabilities = useMemo(
     () =>
-      state.liabilities.reduce(
-        (sum, l) =>
-          sum +
-          convertCurrency(
-            l.outstandingAmount,
-            l.currency,
-            baseCurrency,
-            fxRates
-          ),
-        0
-      ),
-    [state.liabilities, baseCurrency, fxRates]
+      state.liabilities
+        .filter((l) => matchesProfile(l.profileId))
+        .reduce(
+          (sum, l) =>
+            sum +
+            convertCurrency(
+              l.outstandingAmount,
+              l.currency,
+              baseCurrency,
+              fxRates
+            ),
+          0
+        ),
+    [state.liabilities, matchesProfile, baseCurrency, fxRates]
   );
 
   const netWorth = totalAssets - totalLiabilities;
@@ -260,13 +389,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (account: Omit<Account, "id" | "createdAt">) => {
       const created: Account = {
         ...account,
+        profileId: account.profileId ?? writeProfileId,
         id: generateId("acc"),
         createdAt: new Date().toISOString(),
       };
       setState((prev) => ({ ...prev, accounts: [...prev.accounts, created] }));
       return created;
     },
-    []
+    [writeProfileId]
   );
 
   const updateAccount = useCallback((id: string, patch: Partial<Account>) => {
@@ -301,6 +431,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const iso = new Date().toISOString();
       const created: Asset = {
         ...asset,
+        profileId: asset.profileId ?? writeProfileId,
         id: generateId("ast"),
         createdAt: iso,
         updatedAt: iso,
@@ -308,7 +439,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => ({ ...prev, assets: [created, ...prev.assets] }));
       return created;
     },
-    []
+    [writeProfileId]
   );
 
   const updateAsset = useCallback((id: string, patch: Partial<Asset>) => {
@@ -344,6 +475,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (item: Omit<Liability, "id" | "createdAt">) => {
       const created: Liability = {
         ...item,
+        profileId: item.profileId ?? writeProfileId,
         id: generateId("liab"),
         createdAt: new Date().toISOString(),
       };
@@ -353,7 +485,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }));
       return created;
     },
-    []
+    [writeProfileId]
   );
 
   const updateLiability = useCallback((id: string, patch: Partial<Liability>) => {
@@ -468,6 +600,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (tx: Omit<Transaction, "id" | "createdAt">) => {
       const created: Transaction = {
         ...tx,
+        profileId: tx.profileId ?? writeProfileId,
         id: generateId("tx"),
         createdAt: new Date().toISOString(),
       };
@@ -477,7 +610,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }));
       return created;
     },
-    []
+    [writeProfileId]
   );
 
   const addTransactionsBulk = useCallback(
@@ -889,6 +1022,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     () => ({
       state,
       hydrated,
+      members,
+      activeProfileId,
+      setActiveProfileId,
+      addMember,
+      updateMember,
+      deleteMember,
+      reorderMembers,
       totalAssets,
       totalLiabilities,
       netWorth,
@@ -943,6 +1083,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       hydrated,
+      members,
+      activeProfileId,
+      setActiveProfileId,
+      addMember,
+      updateMember,
+      deleteMember,
+      reorderMembers,
       totalAssets,
       totalLiabilities,
       netWorth,

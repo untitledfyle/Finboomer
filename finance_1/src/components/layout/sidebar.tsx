@@ -22,6 +22,7 @@ import {
 import { APP_BRAND_NAME } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { AddDropdown } from "./add-dropdown";
+import { ProfileSwitcher } from "./profile-switcher";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers/toast-provider";
@@ -136,6 +137,9 @@ export function SidebarContent({ onNavigate, onCloseMobile }: SidebarContentProp
           </button>
         ) : null}
       </div>
+
+      {/* Multi-profile Switcher */}
+      <ProfileSwitcher onNavigate={onNavigate} />
 
       {/* Primary + Add Split Dropdown */}
       <div className="px-3 pb-3 pt-1 shrink-0">

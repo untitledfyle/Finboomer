@@ -2,15 +2,20 @@
 
 import React, { useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  CloudUpload,
   Database,
   Download,
   Eye,
   EyeOff,
   Moon,
+  Plus,
   Sun,
   Trash2,
   Upload,
 } from "lucide-react";
+import { MemberAvatar } from "@/components/layout/profile-switcher";
 import { usePrivacy } from "@/components/providers/privacy-provider";
 import { useStore } from "@/components/providers/store-provider";
 import { useTheme } from "@/components/providers/theme-provider";
@@ -23,21 +28,100 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Label, Select } from "@/components/ui/input";
+import { Input, Label, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { CURRENCIES } from "@/lib/constants";
+import {
+  MEMBER_COLORS,
+  syncLocalBackupToSupabase,
+  uploadMemberAvatar,
+} from "@/lib/supabase/repository";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AppState, CurrencyCode } from "@/lib/types";
 import { todayISO } from "@/lib/utils";
 
 export default function SettingsPage() {
-  const { state, updateUser, replaceState, loadDemoData, clearAllData } =
-    useStore();
+  const {
+    state,
+    members,
+    activeProfileId,
+    addMember,
+    updateMember,
+    deleteMember,
+    reorderMembers,
+    updateUser,
+    replaceState,
+    loadDemoData,
+    clearAllData,
+  } = useStore();
   const { theme, setTheme } = useTheme();
   const { setPrivacyMode } = usePrivacy();
   const { toast } = useToast();
 
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newEmoji, setNewEmoji] = useState("");
+  const [newColor, setNewColor] = useState(MEMBER_COLORS[0]!);
+  const [syncing, setSyncing] = useState(false);
+
+  const handleAddProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    addMember({
+      name: newName.trim(),
+      color: newColor,
+      emoji: newEmoji.trim() || undefined,
+    });
+    setNewName("");
+    setNewEmoji("");
+  };
+
+  const handleMoveMember = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= members.length) return;
+    const ids = members.map((m) => m.id);
+    const [moved] = ids.splice(idx, 1);
+    ids.splice(target, 0, moved!);
+    reorderMembers(ids);
+  };
+
+  const handleAvatarUpload = async (memberId: string, file: File) => {
+    if (isSupabaseConfigured()) {
+      const uploaded = await uploadMemberAvatar(memberId, file);
+      if (uploaded) {
+        updateMember(memberId, {
+          avatarUrl: uploaded.path,
+          signedAvatarUrl: uploaded.signedUrl,
+        });
+        toast({ title: "Avatar updated", variant: "success" });
+        return;
+      }
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateMember(memberId, { avatarUrl: reader.result });
+        toast({ title: "Avatar updated", variant: "success" });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCloudSync = async () => {
+    setSyncing(true);
+    const target =
+      activeProfileId === "all"
+        ? members.find((m) => m.isDefault)?.id ?? members[0]!.id
+        : activeProfileId;
+    const res = await syncLocalBackupToSupabase(state, target);
+    setSyncing(false);
+    toast({
+      title: res.ok ? "Synced to Supabase" : "Sync unavailable",
+      description: res.ok ? "Local records migrated to your cloud account." : res.error,
+      variant: res.ok ? "success" : "warning",
+    });
+  };
 
   const handleBaseCurrencyChange = (currency: CurrencyCode) => {
     updateUser({ baseCurrency: currency });
@@ -214,13 +298,152 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
+      {/* Profiles Manager */}
+      <Card id="profiles">
+        <CardHeader>
+          <CardTitle>Profiles ({members.length})</CardTitle>
+          <CardDescription>
+            Add unlimited household or personal profiles. Switch anytime from
+            the sidebar.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            {members.map((member, idx) => (
+              <div
+                key={member.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <label className="cursor-pointer" title="Upload avatar">
+                    <MemberAvatar member={member} size="md" />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleAvatarUpload(member.id, f);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <div className="min-w-0">
+                    <Input
+                      value={member.name}
+                      onChange={(e) =>
+                        updateMember(member.id, { name: e.target.value })
+                      }
+                      className="h-8 w-40 text-xs font-medium"
+                    />
+                  </div>
+                  <div className="hidden sm:flex items-center gap-1">
+                    {MEMBER_COLORS.slice(0, 5).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => updateMember(member.id, { color: c })}
+                        style={{ backgroundColor: c }}
+                        className={`h-4 w-4 rounded-full cursor-pointer ${
+                          member.color === c
+                            ? "ring-2 ring-[var(--foreground)] ring-offset-1 ring-offset-[var(--surface)]"
+                            : ""
+                        }`}
+                        aria-label={`Set color ${c}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={idx === 0}
+                    onClick={() => handleMoveMember(idx, -1)}
+                    aria-label="Move up"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={idx === members.length - 1}
+                    onClick={() => handleMoveMember(idx, 1)}
+                    aria-label="Move down"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger-ghost"
+                    size="icon-sm"
+                    disabled={members.length <= 1}
+                    onClick={() => deleteMember(member.id)}
+                    aria-label={`Delete ${member.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={handleAddProfile}
+            className="flex flex-wrap items-end gap-2"
+          >
+            <div className="flex flex-col gap-1 flex-1 min-w-[160px]">
+              <Label htmlFor="new-member-name">New Profile Name</Label>
+              <Input
+                id="new-member-name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Spouse, Mom, Side Hustle"
+              />
+            </div>
+            <div className="flex flex-col gap-1 w-20">
+              <Label htmlFor="new-member-emoji">Emoji</Label>
+              <Input
+                id="new-member-emoji"
+                value={newEmoji}
+                onChange={(e) => setNewEmoji(e.target.value)}
+                placeholder="🙂"
+                maxLength={2}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label>Color</Label>
+              <div className="flex h-9 items-center gap-1 rounded-lg border border-[var(--input-border)] px-2">
+                {MEMBER_COLORS.slice(0, 4).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setNewColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`h-4 w-4 rounded-full cursor-pointer ${
+                      newColor === c ? "ring-2 ring-[var(--foreground)]" : ""
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+            <Button type="submit" size="default">
+              <Plus className="h-4 w-4" />
+              Add Profile
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
       {/* Backup & Restore */}
       <Card>
         <CardHeader>
           <CardTitle>Backup &amp; Restore</CardTitle>
           <CardDescription>
-            Export your entire local dataset to JSON or restore from a previous
-            backup.
+            Export your entire local dataset to JSON, restore from a previous
+            backup, or migrate to Supabase cloud.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
@@ -242,6 +465,15 @@ export default function SettingsPage() {
           >
             <Upload className="h-4 w-4" />
             Restore JSON Backup
+          </Button>
+          <Button
+            type="button"
+            variant="soft"
+            onClick={handleCloudSync}
+            disabled={syncing}
+          >
+            <CloudUpload className="h-4 w-4" />
+            {syncing ? "Syncing..." : "Sync Local Data to Supabase"}
           </Button>
         </CardContent>
       </Card>

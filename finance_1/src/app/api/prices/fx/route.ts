@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
+  if (isSupabaseConfigured()) {
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getClaims();
+    if (!data?.claims) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+  }
   const base = (req.nextUrl.searchParams.get("base") ?? "INR").toUpperCase();
   const quotesParam = req.nextUrl.searchParams.get("quotes") ?? "USD,AED,EUR,GBP,CAD,SGD";
   const quotes = quotesParam

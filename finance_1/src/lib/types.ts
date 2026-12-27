@@ -64,6 +64,19 @@ export type GoalTemplate =
   | "bike_purchase"
   | "custom";
 
+export interface Member {
+  id: string;
+  userId?: string;
+  name: string;
+  avatarUrl?: string;
+  signedAvatarUrl?: string;
+  emoji?: string;
+  color: string;
+  isDefault: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -87,6 +100,7 @@ export interface FinancialProfile {
 
 export interface Account {
   id: string;
+  profileId?: string;
   type: AccountType;
   name: string;
   institution?: string;
@@ -101,6 +115,7 @@ export interface Account {
 
 export interface Asset {
   id: string;
+  profileId?: string;
   category: AssetClass;
   productType: AssetProductType;
   name: string;
@@ -139,6 +154,7 @@ export interface Asset {
 
 export interface Liability {
   id: string;
+  profileId?: string;
   name: string;
   type: LiabilityType;
   currency: CurrencyCode;
@@ -155,6 +171,7 @@ export interface Liability {
 
 export interface WealthSnapshot {
   id: string;
+  profileId?: string;
   date: string;
   netWorth: number;
   totalAssets: number;
@@ -187,6 +204,7 @@ export interface Category {
 
 export interface Transaction {
   id: string;
+  profileId?: string;
   type: TransactionType;
   amount: number;
   currency: CurrencyCode;
@@ -198,12 +216,14 @@ export interface Transaction {
   description: string;
   tags: string[];
   notes?: string;
+  isInternalTransfer?: boolean;
   importBatchId?: string;
   createdAt: string;
 }
 
 export interface BudgetItem {
   id: string;
+  profileId?: string;
   monthYear: string; // YYYY-MM
   categoryId: string;
   plannedAmount: number;
@@ -211,6 +231,7 @@ export interface BudgetItem {
 
 export interface RecurringPayment {
   id: string;
+  profileId?: string;
   name: string;
   type: TransactionType;
   amount: number;
@@ -232,6 +253,7 @@ export interface CategorisationRule {
 
 export interface Goal {
   id: string;
+  profileId?: string;
   template: GoalTemplate;
   name: string;
   targetAmount: number;
@@ -248,6 +270,7 @@ export interface Goal {
 
 export interface ImportBatch {
   id: string;
+  profileId?: string;
   sourceType: "asset_broker" | "asset_standard" | "tx_bank" | "tx_standard";
   sourceName?: string;
   fileName: string;
@@ -266,6 +289,8 @@ export interface NotificationItem {
 }
 
 export interface AppState {
+  members?: Member[];
+  activeProfileId?: string;
   user: UserProfile;
   financialProfile: FinancialProfile;
   accounts: Account[];

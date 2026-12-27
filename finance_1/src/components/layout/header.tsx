@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Sun,
   Moon,
@@ -17,6 +18,7 @@ import {
 import { useTheme } from "@/components/providers/theme-provider";
 import { usePrivacy } from "@/components/providers/privacy-provider";
 import { useStore } from "@/components/providers/store-provider";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 interface HeaderProps {
@@ -24,11 +26,22 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenMobileMenu }: HeaderProps) {
+  const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { privacyMode, togglePrivacy } = usePrivacy();
   const { state, unreadNotifications, markAllNotificationsRead } = useStore();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+
+  const handleSignOut = async () => {
+    setProfileOpen(false);
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    }
+    router.push("/login");
+    router.refresh();
+  };
 
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -196,14 +209,14 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
                 <Settings className="h-4 w-4 text-[var(--muted-foreground)]" />
                 Settings
               </Link>
-              <Link
-                href="/login"
-                onClick={() => setProfileOpen(false)}
-                className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer text-left"
               >
                 <LogOut className="h-4 w-4 text-[var(--muted-foreground)]" />
-                Switch account
-              </Link>
+                Sign out
+              </button>
             </div>
           )}
         </div>

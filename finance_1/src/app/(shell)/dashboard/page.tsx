@@ -23,6 +23,7 @@ import {
 } from "recharts";
 import { useStore } from "@/components/providers/store-provider";
 import { usePrivacy } from "@/components/providers/privacy-provider";
+import { MemberAvatar } from "@/components/layout/profile-switcher";
 import {
   Card,
   CardContent,
@@ -41,6 +42,8 @@ import { currentMonthKey, cn } from "@/lib/utils";
 export default function DashboardPage() {
   const {
     state,
+    members,
+    activeProfileId,
     totalAssets,
     totalLiabilities,
     netWorth,
@@ -51,6 +54,47 @@ export default function DashboardPage() {
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
   const ym = currentMonthKey();
+  const defaultMemberId = members.find((m) => m.isDefault)?.id ?? members[0]!.id;
+
+  const profileBreakdown = useMemo(() => {
+    if (activeProfileId !== "all") return [];
+    return members.map((m) => {
+      const assets = state.assets
+        .filter((a) => (a.profileId ?? defaultMemberId) === m.id)
+        .reduce(
+          (s, a) =>
+            s +
+            convertCurrency(
+              getEffectiveAssetValue(a),
+              a.currency,
+              baseCurrency,
+              fxRates
+            ),
+          0
+        );
+      const liabilities = state.liabilities
+        .filter((l) => (l.profileId ?? defaultMemberId) === m.id)
+        .reduce(
+          (s, l) =>
+            s +
+            convertCurrency(l.outstandingAmount, l.currency, baseCurrency, fxRates),
+          0
+        );
+      const spend = state.transactions
+        .filter(
+          (t) =>
+            (t.profileId ?? defaultMemberId) === m.id &&
+            t.date.startsWith(ym) &&
+            t.type === "expense" &&
+            !t.isInternalTransfer
+        )
+        .reduce(
+          (s, t) => s + convertCurrency(t.amount, t.currency, baseCurrency, fxRates),
+          0
+        );
+      return { member: m, assets, liabilities, netWorth: assets - liabilities, spend };
+    });
+  }, [activeProfileId, members, state.assets, state.liabilities, state.transactions, defaultMemberId, ym, baseCurrency, fxRates]);
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -62,6 +106,13 @@ export default function DashboardPage() {
     let expense = 0;
     for (const tx of state.transactions) {
       if (!tx.date.startsWith(ym)) continue;
+      if (
+        activeProfileId !== "all" &&
+        (tx.profileId ?? defaultMemberId) !== activeProfileId
+      ) {
+        continue;
+      }
+      if (activeProfileId === "all" && tx.isInternalTransfer) continue;
       const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
       if (cat?.excludedFromTotals) continue;
       const amt = convertCurrency(tx.amount, tx.currency, baseCurrency, fxRates);
@@ -71,7 +122,7 @@ export default function DashboardPage() {
     const net = income - expense;
     const savingsRate = income > 0 ? Math.max(0, (net / income) * 100) : 0;
     return { income, expense, net, savingsRate };
-  }, [state.transactions, ym, catMap, baseCurrency, fxRates]);
+  }, [state.transactions, ym, activeProfileId, defaultMemberId, catMap, baseCurrency, fxRates]);
 
   const allocationSegments = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -144,6 +195,62 @@ export default function DashboardPage() {
           </Button>
         )}
       </div>
+
+      {/* By Profile Strip (shown when All is active) */}
+      {activeProfileId === "all" && profileBreakdown.length > 0 && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+            By Profile
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {profileBreakdown.map((row) => (
+              <Card key={row.member.id} className="p-4">
+                <div className="flex items-center gap-2.5">
+                  <MemberAvatar member={row.member} size="sm" />
+                  <p className="truncate text-sm font-semibold">
+                    {row.member.name}
+                  </p>
+                </div>
+                <p className="mt-2.5 text-lg font-bold tracking-tight">
+                  <MoneyText amount={row.netWorth} currency={baseCurrency} />
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11px] text-[var(--muted-foreground)]">
+                  <div>
+                    <span className="block">Assets</span>
+                    <span className="font-medium text-[var(--foreground)]">
+                      <MoneyText
+                        amount={row.assets}
+                        currency={baseCurrency}
+                        compact
+                      />
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block">Liab.</span>
+                    <span className="font-medium text-[var(--foreground)]">
+                      <MoneyText
+                        amount={row.liabilities}
+                        currency={baseCurrency}
+                        compact
+                      />
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block">Spend</span>
+                    <span className="font-medium text-[var(--foreground)]">
+                      <MoneyText
+                        amount={row.spend}
+                        currency={baseCurrency}
+                        compact
+                      />
+                    </span>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Onboarding 4-Step Checklist */}
       <Card>
