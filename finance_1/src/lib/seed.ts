@@ -8,10 +8,10 @@ export function createEmptyState(): AppState {
   const iso = new Date().toISOString();
   return {
     user: {
-      id: "user_default",
-      name: "Sugesh Kumar",
-      email: "sugesh@example.com",
-      avatarInitials: "SK",
+      id: "",
+      name: "FinBoom User",
+      email: "",
+      avatarInitials: "FB",
       baseCurrency: "INR",
       dateFormat: "DD/MM/YYYY",
       privacyDefault: false,
@@ -37,41 +37,10 @@ export function createEmptyState(): AppState {
     transactions: [],
     budgets: [],
     recurringPayments: [],
-    categorisationRules: [
-      {
-        id: "rule_food_delivery",
-        type: "expense",
-        keywords: ["swiggy", "zomato", "blinkit", "zepto", "dining"],
-        categoryId: "cat_food",
-        createdAt: iso,
-      },
-      {
-        id: "rule_streaming",
-        type: "expense",
-        keywords: ["netflix", "spotify", "hotstar", "youtube premium", "prime video"],
-        categoryId: "cat_subscriptions",
-        createdAt: iso,
-      },
-      {
-        id: "rule_groceries",
-        type: "expense",
-        keywords: ["bigbasket", "dmart", "instamart", "reliance fresh", "grocery"],
-        categoryId: "cat_groceries",
-        createdAt: iso,
-      },
-    ],
+    categorisationRules: [],
     goals: [],
     importBatches: [],
-    notifications: [
-      {
-        id: "notif_welcome",
-        title: "Welcome to FinBoom",
-        message: "Complete the 4-step setup on Overview or load sample data in Settings.",
-        date: iso.slice(0, 10),
-        read: false,
-        href: "/dashboard",
-      },
-    ],
+    notifications: [],
     exchangeRates: {},
     hasDismissedOnboarding: false,
     seededDemo: false,

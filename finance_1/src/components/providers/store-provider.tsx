@@ -8,7 +8,9 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { financeRepository } from "@/lib/repository";
+import { financeRepository, clearLegacyLocalStorage } from "@/lib/repository";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { fetchUserAppState, syncLocalBackupToSupabase } from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
 import { getEffectiveAssetValue } from "@/lib/calculations";
@@ -53,6 +55,7 @@ interface StoreContextValue {
   // Data controls
   loadDemoData: () => void;
   clearAllData: () => void;
+  resetSessionState: () => void;
   replaceState: (next: AppState) => void;
   updateUser: (patch: Partial<UserProfile>) => void;
   updateFinancialProfile: (patch: Partial<FinancialProfile>) => void;
@@ -131,18 +134,124 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(() => createEmptyState());
   const [hydrated, setHydrated] = useState(false);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
   const { toast } = useToast();
 
+  // Strictly scope reads by Supabase auth user.id when configured.
+  // Never fall back to unscoped localStorage for authenticated users.
   useEffect(() => {
-    const loaded = financeRepository.load();
-    setState(loaded);
-    setHydrated(true);
-  }, []);
+    let active = true;
 
+    if (!isSupabaseConfigured()) {
+      const loaded = financeRepository.load(null);
+      if (active) {
+        setState(loaded);
+        setHydrated(true);
+      }
+      return () => {
+        active = false;
+      };
+    }
+
+    const supabase = createClient();
+
+    const hydrateForUser = async (user: {
+      id: string;
+      email?: string;
+      user_metadata?: Record<string, unknown>;
+    } | null) => {
+      if (!active) return;
+
+      // Clear any legacy unscoped cache so data never bleeds across Google accounts
+      clearLegacyLocalStorage();
+
+      if (!user) {
+        setAuthUserId(null);
+        setState(createEmptyState());
+        setHydrated(true);
+        return;
+      }
+
+      // Immediately reset React store & activeProfileId when switching users
+      setAuthUserId(user.id);
+      setState(createEmptyState());
+      setHydrated(false);
+
+      try {
+        const metaName =
+          (typeof user.user_metadata?.full_name === "string" &&
+            user.user_metadata.full_name) ||
+          (typeof user.user_metadata?.name === "string" &&
+            user.user_metadata.name) ||
+          undefined;
+        const remote = await fetchUserAppState(user.id, user.email, metaName);
+        if (!active) return;
+        setState(remote);
+      } catch (err) {
+        if (!active) return;
+        toast({
+          title: "Failed to load your account data",
+          description:
+            err instanceof Error
+              ? err.message
+              : "Check Supabase connection and RLS policies.",
+          variant: "danger",
+        });
+        setState(createEmptyState());
+      } finally {
+        if (active) setHydrated(true);
+      }
+    };
+
+    void supabase.auth.getUser().then(({ data }) => {
+      void hydrateForUser(data.user ?? null);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      setAuthUserId((prev) => {
+        if (prev === (nextUser?.id ?? null)) return prev;
+        void hydrateForUser(nextUser);
+        return nextUser?.id ?? null;
+      });
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [toast]);
+
+  // Persist strictly to Supabase when signed in; user-scoped localStorage otherwise.
   useEffect(() => {
     if (!hydrated) return;
-    financeRepository.save(state);
-  }, [state, hydrated]);
+    if (isSupabaseConfigured()) {
+      if (!authUserId) return;
+      const defaultId =
+        state.members?.find((m) => m.isDefault)?.id ?? state.members?.[0]?.id;
+      if (!defaultId) return;
+      const timer = window.setTimeout(() => {
+        void syncLocalBackupToSupabase(state, defaultId).then((res) => {
+          if (!res.ok) {
+            toast({
+              title: "Could not save changes",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }, 400);
+      return () => window.clearTimeout(timer);
+    }
+    financeRepository.save(state, authUserId);
+  }, [state, hydrated, authUserId, toast]);
+
+  const resetSessionState = useCallback(() => {
+    clearLegacyLocalStorage();
+    if (authUserId) financeRepository.clear(authUserId);
+    setAuthUserId(null);
+    setState(createEmptyState());
+  }, [authUserId]);
 
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
@@ -1035,6 +1144,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       unreadNotifications,
       loadDemoData,
       clearAllData,
+      resetSessionState,
       replaceState,
       updateUser,
       updateFinancialProfile,
@@ -1096,6 +1206,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       unreadNotifications,
       loadDemoData,
       clearAllData,
+      resetSessionState,
       replaceState,
       updateUser,
       updateFinancialProfile,

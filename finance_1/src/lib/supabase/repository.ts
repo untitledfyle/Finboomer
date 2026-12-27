@@ -137,6 +137,311 @@ export async function deleteSupabaseMember(id: string): Promise<boolean> {
   return !error;
 }
 
+export async function fetchUserAppState(
+  userId: string,
+  authEmail?: string,
+  authName?: string
+): Promise<AppState> {
+  const supabase = createClient();
+
+  const [
+    settingsRes,
+    membersRes,
+    categoriesRes,
+    rulesRes,
+    fpRes,
+    accountsRes,
+    assetsRes,
+    liabilitiesRes,
+    snapshotsRes,
+    allocRes,
+    sipRes,
+    txRes,
+    budgetsRes,
+    recRes,
+    goalsRes,
+    batchesRes,
+    notifRes,
+  ] = await Promise.all([
+    supabase.from("user_settings").select("*").eq("user_id", userId).maybeSingle(),
+    supabase.from("members").select("*").eq("user_id", userId).order("sort_order", { ascending: true }),
+    supabase.from("categories").select("*").eq("user_id", userId),
+    supabase.from("categorisation_rules").select("*").eq("user_id", userId),
+    supabase.from("financial_profiles").select("*").eq("user_id", userId).limit(1).maybeSingle(),
+    supabase.from("accounts").select("*").eq("user_id", userId),
+    supabase.from("assets").select("*").eq("user_id", userId),
+    supabase.from("liabilities").select("*").eq("user_id", userId),
+    supabase.from("snapshots").select("*").eq("user_id", userId).order("date", { ascending: true }),
+    supabase.from("allocation_targets").select("*").eq("user_id", userId),
+    supabase.from("sip_plan_items").select("*").eq("user_id", userId),
+    supabase.from("transactions").select("*").eq("user_id", userId).order("date", { ascending: false }),
+    supabase.from("budgets").select("*").eq("user_id", userId),
+    supabase.from("recurring_payments").select("*").eq("user_id", userId),
+    supabase.from("goals").select("*").eq("user_id", userId),
+    supabase.from("import_batches").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
+    supabase.from("notifications").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
+  ]);
+
+  const firstError = [
+    settingsRes.error,
+    membersRes.error,
+    categoriesRes.error,
+    rulesRes.error,
+    fpRes.error,
+    accountsRes.error,
+    assetsRes.error,
+    liabilitiesRes.error,
+    snapshotsRes.error,
+    allocRes.error,
+    sipRes.error,
+    txRes.error,
+    budgetsRes.error,
+    recRes.error,
+    goalsRes.error,
+    batchesRes.error,
+    notifRes.error,
+  ].find(Boolean);
+
+  if (firstError) {
+    throw new Error(firstError.message);
+  }
+
+  const members: Member[] = (membersRes.data ?? []).map((r) =>
+    mapMemberRow(r as Record<string, unknown>)
+  );
+  await Promise.all(
+    members.map(async (m) => {
+      if (m.avatarUrl) m.signedAvatarUrl = await getSignedAvatarUrl(m.avatarUrl);
+    })
+  );
+
+  const s = settingsRes.data as Record<string, unknown> | null;
+  const displayName =
+    (typeof s?.display_name === "string" && s.display_name) ||
+    authName ||
+    authEmail?.split("@")[0] ||
+    "User";
+  const initials = displayName
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  const fp = fpRes.data as Record<string, unknown> | null;
+
+  return {
+    members,
+    activeProfileId: "all",
+    user: {
+      id: userId,
+      name: displayName,
+      email: (typeof s?.email === "string" && s.email) || authEmail || "",
+      avatarInitials:
+        (typeof s?.avatar_initials === "string" && s.avatar_initials) ||
+        initials ||
+        "U",
+      baseCurrency: ((s?.base_currency as AppState["user"]["baseCurrency"]) || "INR"),
+      dateFormat: ((s?.date_format as AppState["user"]["dateFormat"]) || "DD/MM/YYYY"),
+      privacyDefault: Boolean(s?.privacy_default),
+    },
+    financialProfile: {
+      age: Number(fp?.age ?? 30),
+      monthlyIncome: Number(fp?.monthly_income ?? 0),
+      monthlyExpense: Number(fp?.monthly_expense ?? 0),
+      monthlySavings: Number(fp?.monthly_savings ?? 0),
+      termInsuranceCover: Number(fp?.term_insurance_cover ?? 0),
+      healthInsuranceCover: Number(fp?.health_insurance_cover ?? 0),
+      dependents: Number(fp?.dependents ?? 0),
+      updatedAt: String(fp?.updated_at ?? new Date().toISOString()),
+    },
+    accounts: (accountsRes.data ?? []).map((a) => ({
+      id: String(a.id),
+      profileId: a.profile_id ? String(a.profile_id) : undefined,
+      type: a.type as Account["type"],
+      name: String(a.name),
+      institution: a.institution ? String(a.institution) : undefined,
+      last4: a.last4 ? String(a.last4) : undefined,
+      currency: a.currency as Account["currency"],
+      openingBalance: Number(a.opening_balance ?? 0),
+      creditLimit: a.credit_limit != null ? Number(a.credit_limit) : undefined,
+      uninvestedCash: a.uninvested_cash != null ? Number(a.uninvested_cash) : undefined,
+      notes: a.notes ? String(a.notes) : undefined,
+      createdAt: String(a.created_at),
+    })),
+    assets: (assetsRes.data ?? []).map((a) => ({
+      id: String(a.id),
+      profileId: a.profile_id ? String(a.profile_id) : undefined,
+      category: a.category as Asset["category"],
+      productType: a.product_type as Asset["productType"],
+      name: String(a.name),
+      currency: a.currency as Asset["currency"],
+      ticker: a.ticker ? String(a.ticker) : undefined,
+      quantity: a.quantity != null ? Number(a.quantity) : undefined,
+      unitPrice: a.unit_price != null ? Number(a.unit_price) : undefined,
+      investedAmount: Number(a.invested_amount ?? 0),
+      currentValue: Number(a.current_value ?? 0),
+      boughtOn: a.bought_on ? String(a.bought_on) : undefined,
+      accountId: a.account_id ? String(a.account_id) : undefined,
+      countInMonthly: Boolean(a.count_in_monthly),
+      interestRate: a.interest_rate != null ? Number(a.interest_rate) : undefined,
+      compounding: a.compounding ? (a.compounding as Asset["compounding"]) : undefined,
+      maturityDate: a.maturity_date ? String(a.maturity_date) : undefined,
+      autoUpdate: Boolean(a.auto_update),
+      metalType: a.metal_type ? (a.metal_type as Asset["metalType"]) : undefined,
+      purity: a.purity ? (a.purity as Asset["purity"]) : undefined,
+      geography: a.geography ? String(a.geography) : undefined,
+      tags: Array.isArray(a.tags) ? (a.tags as string[]) : [],
+      notes: a.notes ? String(a.notes) : undefined,
+      priceSymbol: a.price_symbol ? String(a.price_symbol) : undefined,
+      priceProvider: a.price_provider ? (a.price_provider as Asset["priceProvider"]) : undefined,
+      priceCurrency: a.price_currency ? (a.price_currency as Asset["priceCurrency"]) : undefined,
+      lastUnitPrice: a.last_unit_price != null ? Number(a.last_unit_price) : undefined,
+      lastPriceSyncAt: a.last_price_sync_at ? String(a.last_price_sync_at) : undefined,
+      useSpotMetalPrice: Boolean(a.use_spot_metal_price),
+      importBatchId: a.import_batch_id ? String(a.import_batch_id) : undefined,
+      updatedAt: String(a.updated_at),
+      createdAt: String(a.created_at),
+    })),
+    liabilities: (liabilitiesRes.data ?? []).map((l) => ({
+      id: String(l.id),
+      profileId: l.profile_id ? String(l.profile_id) : undefined,
+      name: String(l.name),
+      type: l.type as Liability["type"],
+      currency: l.currency as Liability["currency"],
+      principalAmount: Number(l.principal_amount ?? 0),
+      outstandingAmount: Number(l.outstanding_amount ?? 0),
+      interestRate: Number(l.interest_rate ?? 0),
+      monthlyEmi: Number(l.monthly_emi ?? 0),
+      startDate: String(l.start_date),
+      dueDate: String(l.due_date),
+      firstEmiDate: l.first_emi_date ? String(l.first_emi_date) : undefined,
+      notes: l.notes ? String(l.notes) : undefined,
+      createdAt: String(l.created_at),
+    })),
+    snapshots: (snapshotsRes.data ?? []).map((sn) => ({
+      id: String(sn.id),
+      profileId: sn.profile_id ? String(sn.profile_id) : undefined,
+      date: String(sn.date),
+      netWorth: Number(sn.net_worth ?? 0),
+      totalAssets: Number(sn.total_assets ?? 0),
+      totalLiabilities: Number(sn.total_liabilities ?? 0),
+      note: sn.note ? String(sn.note) : undefined,
+    })),
+    allocationTargets: (allocRes.data ?? []).map((t) => ({
+      assetClass: t.asset_class as AppState["allocationTargets"][number]["assetClass"],
+      targetPct: Number(t.target_pct ?? 0),
+    })),
+    monthlySipBudget: Number(sipRes.data?.[0]?.monthly_sip_budget ?? 0),
+    sipPlanItems: (sipRes.data ?? []).map((p) => ({
+      id: String(p.id),
+      instrument: String(p.instrument),
+      assetClass: p.asset_class as AppState["sipPlanItems"][number]["assetClass"],
+      targetPct: Number(p.target_pct ?? 0),
+      monthlyAmount: p.monthly_amount != null ? Number(p.monthly_amount) : undefined,
+    })),
+    categories: (categoriesRes.data ?? []).map((c) => ({
+      id: String(c.id),
+      name: String(c.name),
+      type: c.type as "expense" | "income",
+      icon: String(c.icon),
+      color: String(c.color),
+      isDefault: Boolean(c.is_default),
+      excludedFromTotals: Boolean(c.excluded_from_totals),
+    })),
+    transactions: (txRes.data ?? []).map((t) => ({
+      id: String(t.id),
+      profileId: t.profile_id ? String(t.profile_id) : undefined,
+      type: t.type as Transaction["type"],
+      amount: Number(t.amount ?? 0),
+      currency: t.currency as Transaction["currency"],
+      date: String(t.date),
+      categoryId: t.category_id ? String(t.category_id) : undefined,
+      accountId: t.account_id ? String(t.account_id) : undefined,
+      fromAccountId: t.from_account_id ? String(t.from_account_id) : undefined,
+      toAccountId: t.to_account_id ? String(t.to_account_id) : undefined,
+      description: String(t.description ?? ""),
+      tags: Array.isArray(t.tags) ? (t.tags as string[]) : [],
+      notes: t.notes ? String(t.notes) : undefined,
+      isInternalTransfer: Boolean(t.is_internal_transfer),
+      importBatchId: t.import_batch_id ? String(t.import_batch_id) : undefined,
+      createdAt: String(t.created_at),
+    })),
+    budgets: (budgetsRes.data ?? []).map((b) => ({
+      id: String(b.id),
+      profileId: b.profile_id ? String(b.profile_id) : undefined,
+      monthYear: String(b.month_year),
+      categoryId: String(b.category_id),
+      plannedAmount: Number(b.planned_amount ?? 0),
+    })),
+    recurringPayments: (recRes.data ?? []).map((r) => ({
+      id: String(r.id),
+      profileId: r.profile_id ? String(r.profile_id) : undefined,
+      name: String(r.name),
+      type: r.type as Transaction["type"],
+      amount: Number(r.amount ?? 0),
+      currency: r.currency as Transaction["currency"],
+      categoryId: r.category_id ? String(r.category_id) : undefined,
+      accountId: r.account_id ? String(r.account_id) : undefined,
+      frequency: r.frequency as AppState["recurringPayments"][number]["frequency"],
+      nextDueDate: String(r.next_due_date),
+      active: Boolean(r.active),
+    })),
+    categorisationRules: (rulesRes.data ?? []).map((r) => ({
+      id: String(r.id),
+      type: r.type as "expense" | "income",
+      keywords: Array.isArray(r.keywords) ? (r.keywords as string[]) : [],
+      categoryId: String(r.category_id),
+      createdAt: String(r.created_at),
+    })),
+    goals: (goalsRes.data ?? []).map((g) => ({
+      id: String(g.id),
+      profileId: g.profile_id ? String(g.profile_id) : undefined,
+      template: g.template as AppState["goals"][number]["template"],
+      name: String(g.name),
+      targetAmount: Number(g.target_amount ?? 0),
+      currency: g.currency as AppState["goals"][number]["currency"],
+      inflationAdjusted: Boolean(g.inflation_adjusted),
+      inflationRate: g.inflation_rate != null ? Number(g.inflation_rate) : undefined,
+      targetDate: String(g.target_date),
+      trackedAssetIds: Array.isArray(g.tracked_asset_ids) ? (g.tracked_asset_ids as string[]) : [],
+      trackedAccountIds: Array.isArray(g.tracked_account_ids) ? (g.tracked_account_ids as string[]) : [],
+      manualSavedAmount: g.manual_saved_amount != null ? Number(g.manual_saved_amount) : undefined,
+      notes: g.notes ? String(g.notes) : undefined,
+      createdAt: String(g.created_at),
+    })),
+    importBatches: (batchesRes.data ?? []).map((b) => ({
+      id: String(b.id),
+      profileId: b.profile_id ? String(b.profile_id) : undefined,
+      sourceType: b.source_type as AppState["importBatches"][number]["sourceType"],
+      sourceName: b.source_name ? String(b.source_name) : undefined,
+      fileName: String(b.file_name),
+      rowCount: Number(b.row_count ?? 0),
+      recordIds: Array.isArray(b.record_ids) ? (b.record_ids as string[]) : [],
+      createdAt: String(b.created_at),
+    })),
+    notifications: (notifRes.data ?? []).map((n) => ({
+      id: String(n.id),
+      title: String(n.title),
+      message: String(n.message),
+      date: String(n.date),
+      read: Boolean(n.read),
+      href: n.href ? String(n.href) : undefined,
+    })),
+    exchangeRates:
+      s?.exchange_rates && typeof s.exchange_rates === "object"
+        ? (s.exchange_rates as Record<string, number>)
+        : {},
+    lastFxSyncAt: typeof s?.last_fx_sync_at === "string" ? s.last_fx_sync_at : undefined,
+    lastPortfolioPriceSyncAt:
+      typeof s?.last_portfolio_price_sync_at === "string"
+        ? s.last_portfolio_price_sync_at
+        : undefined,
+    hasDismissedOnboarding: Boolean(s?.has_dismissed_onboarding),
+    seededDemo: Boolean(s?.seeded_demo),
+  };
+}
+
 export async function syncLocalBackupToSupabase(
   state: AppState,
   targetProfileId: string

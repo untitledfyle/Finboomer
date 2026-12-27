@@ -1,25 +1,37 @@
 import { createEmptyState } from "./seed";
 import type { AppState } from "./types";
 
-const STORAGE_KEY = "finboom_wealth_state_v1";
+const LEGACY_STORAGE_KEY = "finboom_wealth_state_v1";
+
+function scopedKey(userId?: string | null): string {
+  return userId ? `finance_cache_${userId}` : LEGACY_STORAGE_KEY;
+}
 
 /**
- * Clean repository abstraction so the persistence backend can be swapped
- * from localStorage to IndexedDB or a Prisma API without touching UI code.
+ * Removes legacy unscoped localStorage state so it can never leak across accounts.
  */
+export function clearLegacyLocalStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export interface FinanceRepository {
-  load(): AppState;
-  save(state: AppState): void;
-  clear(): AppState;
+  load(userId?: string | null): AppState;
+  save(state: AppState, userId?: string | null): void;
+  clear(userId?: string | null): AppState;
 }
 
 class LocalStorageRepository implements FinanceRepository {
-  load(): AppState {
+  load(userId?: string | null): AppState {
     if (typeof window === "undefined") {
       return createEmptyState();
     }
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(scopedKey(userId));
       if (!raw) return createEmptyState();
       const parsed = JSON.parse(raw) as Partial<AppState>;
       const base = createEmptyState();
@@ -42,18 +54,23 @@ class LocalStorageRepository implements FinanceRepository {
     }
   }
 
-  save(state: AppState): void {
+  save(state: AppState, userId?: string | null): void {
     if (typeof window === "undefined") return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(scopedKey(userId), JSON.stringify(state));
     } catch {
       // Ignore quota errors cleanly
     }
   }
 
-  clear(): AppState {
+  clear(userId?: string | null): AppState {
     if (typeof window !== "undefined") {
-      window.localStorage.removeItem(STORAGE_KEY);
+      try {
+        window.localStorage.removeItem(scopedKey(userId));
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
     return createEmptyState();
   }

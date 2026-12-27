@@ -2,7 +2,6 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Sun,
   Moon,
@@ -26,10 +25,9 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenMobileMenu }: HeaderProps) {
-  const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { privacyMode, togglePrivacy } = usePrivacy();
-  const { state, unreadNotifications, markAllNotificationsRead } = useStore();
+  const { state, unreadNotifications, markAllNotificationsRead, resetSessionState } = useStore();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -39,8 +37,8 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
       const supabase = createClient();
       await supabase.auth.signOut();
     }
-    router.push("/login");
-    router.refresh();
+    resetSessionState();
+    window.location.href = "/login";
   };
 
   const notifRef = useRef<HTMLDivElement>(null);
