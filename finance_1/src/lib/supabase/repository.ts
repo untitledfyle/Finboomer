@@ -86,38 +86,62 @@ export async function fetchSupabaseMembers(): Promise<Member[]> {
   return members;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value?: string | null): value is string {
+  return Boolean(value && UUID_RE.test(value));
+}
+
 export async function createSupabaseMember(input: {
+  id: string;
+  userId: string;
   name: string;
   color: string;
   emoji?: string;
   sortOrder: number;
-}): Promise<Member | null> {
-  if (!isSupabaseConfigured()) return null;
+}): Promise<{ ok: boolean; member?: Member; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(input.id)) {
+    const error = `Invalid UUID for member id: ${input.id}`;
+    console.error("[Supabase members]", "insert", error);
+    return { ok: false, error };
+  }
   const supabase = createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  const userId = userData?.user?.id;
-  if (!userId) return null;
-
   const { data, error } = await supabase
     .from("members")
     .insert({
-      user_id: userId,
+      id: input.id,
+      user_id: input.userId,
       name: input.name,
       color: input.color,
       emoji: input.emoji ?? null,
+      is_default: false,
       sort_order: input.sortOrder,
     })
-    .select()
+    .select("*")
     .single();
-  if (error || !data) return null;
-  return mapMemberRow(data as Record<string, unknown>);
+  if (error || !data) {
+    const msg = error
+      ? `${error.code ? `[${error.code}] ` : ""}${error.message}`
+      : "Failed to insert member";
+    console.error("[Supabase members]", "insert", error ?? msg);
+    return { ok: false, error: msg };
+  }
+  return { ok: true, member: mapMemberRow(data as Record<string, unknown>) };
 }
 
 export async function updateSupabaseMember(
   id: string,
-  patch: Partial<Pick<Member, "name" | "color" | "emoji" | "avatarUrl" | "sortOrder">>
-): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
+  patch: Partial<Pick<Member, "name" | "color" | "emoji" | "avatarUrl" | "sortOrder">>,
+  userId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(id)) {
+    const error = `Skipped update for non-UUID member id: ${id}`;
+    console.error("[Supabase members]", "update", error);
+    return { ok: false, error };
+  }
   const supabase = createClient();
   const payload: Record<string, unknown> = {};
   if (patch.name !== undefined) payload.name = patch.name;
@@ -126,8 +150,15 @@ export async function updateSupabaseMember(
   if (patch.avatarUrl !== undefined) payload.avatar_url = patch.avatarUrl;
   if (patch.sortOrder !== undefined) payload.sort_order = patch.sortOrder;
 
-  const { error } = await supabase.from("members").update(payload).eq("id", id);
-  return !error;
+  let query = supabase.from("members").update(payload).eq("id", id);
+  if (userId) query = query.eq("user_id", userId);
+  const { error } = await query;
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase members]", "update", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
 }
 
 export async function deleteSupabaseMember(
@@ -135,13 +166,20 @@ export async function deleteSupabaseMember(
   userId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(id)) {
+    const error = `Skipped delete for non-UUID member id: ${id}`;
+    console.error("[Supabase members]", "delete", error);
+    return { ok: false, error };
+  }
   const supabase = createClient();
   let query = supabase.from("members").delete().eq("id", id);
   if (userId) query = query.eq("user_id", userId);
   const { data, error } = await query.select("id");
   if (error || !data || data.length === 0) {
-    const msg = error?.message ?? `No row deleted from members (${id})`;
-    console.error("[Supabase DELETE]", "members", error ?? msg);
+    const msg = error
+      ? `${error.code ? `[${error.code}] ` : ""}${error.message}`
+      : `No row deleted from members (${id})`;
+    console.error("[Supabase members]", "delete", error ?? msg);
     return { ok: false, error: msg };
   }
   return { ok: true };
@@ -533,6 +571,10 @@ export async function syncLocalBackupToSupabase(
   if (!userId) {
     return { ok: false, error: "Sign in with Google first to sync data to Supabase." };
   }
+  if (!isUuid(targetProfileId)) {
+    return { ok: true };
+  }
+  const safePid = (pid?: string) => (isUuid(pid) ? pid : targetProfileId);
 
   try {
     if (state.accounts.length > 0) {
@@ -540,7 +582,7 @@ export async function syncLocalBackupToSupabase(
         state.accounts.map((a: Account) => ({
           id: a.id,
           user_id: userId,
-          profile_id: a.profileId ?? targetProfileId,
+          profile_id: safePid(a.profileId),
           type: a.type,
           name: a.name,
           institution: a.institution ?? null,
@@ -560,7 +602,7 @@ export async function syncLocalBackupToSupabase(
         state.assets.map((a: Asset) => ({
           id: a.id,
           user_id: userId,
-          profile_id: a.profileId ?? targetProfileId,
+          profile_id: safePid(a.profileId),
           category: a.category,
           product_type: a.productType,
           name: a.name,
@@ -600,7 +642,7 @@ export async function syncLocalBackupToSupabase(
         state.liabilities.map((l: Liability) => ({
           id: l.id,
           user_id: userId,
-          profile_id: l.profileId ?? targetProfileId,
+          profile_id: safePid(l.profileId),
           name: l.name,
           type: l.type,
           currency: l.currency,
@@ -622,7 +664,7 @@ export async function syncLocalBackupToSupabase(
         state.transactions.map((t: Transaction) => ({
           id: t.id,
           user_id: userId,
-          profile_id: t.profileId ?? targetProfileId,
+          profile_id: safePid(t.profileId),
           type: t.type,
           amount: t.amount,
           currency: t.currency,

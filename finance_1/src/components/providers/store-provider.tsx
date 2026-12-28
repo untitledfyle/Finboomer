@@ -4,6 +4,7 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   useCallback,
   useMemo,
@@ -11,12 +12,15 @@ import React, {
 import { financeRepository, clearLegacyLocalStorage } from "@/lib/repository";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
+  createSupabaseMember,
   deleteSupabaseBudgetsForMonth,
   deleteSupabaseMember,
   deleteSupabaseRow,
   deleteSupabaseRowsByBatch,
   fetchUserAppState,
+  isUuid,
   syncLocalBackupToSupabase,
+  updateSupabaseMember,
 } from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
@@ -142,6 +146,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(() => createEmptyState());
   const [hydrated, setHydrated] = useState(false);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const hydratedUserRef = useRef<string | null | undefined>(undefined);
   const { toast } = useToast();
 
   // Strictly scope reads by Supabase auth user.id when configured.
@@ -168,6 +173,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       user_metadata?: Record<string, unknown>;
     } | null) => {
       if (!active) return;
+      const nextId = user?.id ?? null;
+      if (hydratedUserRef.current === nextId) return;
+      hydratedUserRef.current = nextId;
 
       // Clear any legacy unscoped cache so data never bleeds across Google accounts
       clearLegacyLocalStorage();
@@ -296,8 +304,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const addMember = useCallback(
     (input: { name: string; color: string; emoji?: string }) => {
+      const uuid =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : generateId("mem");
       const created: Member = {
-        id: generateId("mem"),
+        id: uuid,
         name: input.name.trim() || "Member",
         color: input.color,
         emoji: input.emoji || undefined,
@@ -305,15 +317,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         sortOrder: members.length,
         createdAt: new Date().toISOString(),
       };
+      const prevMembers =
+        state.members && state.members.length > 0 ? state.members : members;
       setState((prev) => {
         const baseList =
           prev.members && prev.members.length > 0 ? prev.members : members;
         return { ...prev, members: [...baseList, created] };
       });
-      toast({ title: `Added profile "${created.name}"`, variant: "success" });
+      if (isSupabaseConfigured() && authUserId) {
+        void createSupabaseMember({
+          id: created.id,
+          userId: authUserId,
+          name: created.name,
+          color: created.color,
+          emoji: created.emoji,
+          sortOrder: created.sortOrder,
+        }).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, members: prevMembers }));
+            toast({
+              title: "Failed to add profile",
+              description: res.error,
+              variant: "danger",
+            });
+            return;
+          }
+          if (res.member) {
+            setState((prev) => ({
+              ...prev,
+              members: (prev.members ?? []).map((m) =>
+                m.id === created.id ? res.member! : m
+              ),
+            }));
+          }
+          toast({ title: `Added profile "${created.name}"`, variant: "success" });
+        });
+      } else {
+        toast({ title: `Added profile "${created.name}"`, variant: "success" });
+      }
       return created;
     },
-    [members, toast]
+    [members, state.members, authUserId, toast]
   );
 
   const updateMember = useCallback(
@@ -323,6 +367,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         Pick<Member, "name" | "color" | "emoji" | "avatarUrl" | "signedAvatarUrl">
       >
     ) => {
+      const prevMembers =
+        state.members && state.members.length > 0 ? state.members : members;
       setState((prev) => {
         const baseList =
           prev.members && prev.members.length > 0 ? prev.members : members;
@@ -331,8 +377,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           members: baseList.map((m) => (m.id === id ? { ...m, ...patch } : m)),
         };
       });
+      if (isSupabaseConfigured() && authUserId && isUuid(id)) {
+        void updateSupabaseMember(id, patch, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, members: prevMembers }));
+            toast({
+              title: "Failed to update profile",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
     },
-    [members]
+    [members, state.members, authUserId, toast]
   );
 
   const deleteMember = useCallback(
@@ -358,7 +416,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             prev.activeProfileId === id ? "all" : prev.activeProfileId,
         };
       });
-      if (isSupabaseConfigured() && authUserId) {
+      if (isSupabaseConfigured() && authUserId && isUuid(id)) {
         void deleteSupabaseMember(id, authUserId).then((res) => {
           if (!res.ok) {
             setState((prev) => ({ ...prev, members: prevMembers }));
@@ -367,10 +425,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               description: res.error,
               variant: "danger",
             });
+            return;
           }
+          toast({ title: "Profile removed", variant: "default" });
         });
+      } else {
+        toast({ title: "Profile removed", variant: "default" });
       }
-      toast({ title: "Profile removed", variant: "default" });
       return true;
     },
     [members, state.members, authUserId, toast]
@@ -389,8 +450,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
         return { ...prev, members: next };
       });
+      if (isSupabaseConfigured() && authUserId) {
+        orderedIds.forEach((id, idx) => {
+          if (isUuid(id)) {
+            void updateSupabaseMember(id, { sortOrder: idx }, authUserId);
+          }
+        });
+      }
     },
-    [members]
+    [members, authUserId]
   );
 
   const totalAssets = useMemo(
