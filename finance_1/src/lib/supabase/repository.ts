@@ -229,6 +229,41 @@ export async function deleteSupabaseRowsByBatch(
   return { ok: true };
 }
 
+export async function upsertSupabaseFinancialProfile(
+  userId: string,
+  profileId: string,
+  profile: AppState["financialProfile"]
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(profileId)) {
+    const error = `Invalid UUID for profile_id: ${profileId}`;
+    console.error("[Supabase essentials]", "upsert", error);
+    return { ok: false, error };
+  }
+  const supabase = createClient();
+  const { error } = await supabase.from("financial_profiles").upsert(
+    {
+      user_id: userId,
+      profile_id: profileId,
+      age: profile.age,
+      monthly_income: profile.monthlyIncome,
+      monthly_expense: profile.monthlyExpense,
+      monthly_savings: profile.monthlySavings,
+      term_insurance_cover: profile.termInsuranceCover,
+      health_insurance_cover: profile.healthInsuranceCover,
+      dependents: profile.dependents,
+      updated_at: profile.updatedAt || new Date().toISOString(),
+    },
+    { onConflict: "user_id,profile_id" }
+  );
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase essentials]", "upsert", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
 export async function deleteSupabaseBudgetsForMonth(
   monthYear: string,
   userId: string

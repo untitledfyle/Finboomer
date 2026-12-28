@@ -21,6 +21,7 @@ import {
   isUuid,
   syncLocalBackupToSupabase,
   updateSupabaseMember,
+  upsertSupabaseFinancialProfile,
 } from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
@@ -559,16 +560,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const updateFinancialProfile = useCallback(
     (patch: Partial<FinancialProfile>) => {
+      const updatedAt = new Date().toISOString();
+      const nextProfile: FinancialProfile = {
+        ...state.financialProfile,
+        ...patch,
+        updatedAt,
+      };
       setState((prev) => ({
         ...prev,
         financialProfile: {
           ...prev.financialProfile,
           ...patch,
-          updatedAt: new Date().toISOString(),
+          updatedAt,
         },
       }));
+      if (isSupabaseConfigured() && authUserId && isUuid(writeProfileId)) {
+        void upsertSupabaseFinancialProfile(
+          authUserId,
+          writeProfileId,
+          nextProfile
+        ).then((res) => {
+          if (!res.ok) {
+            toast({
+              title: "Failed to save financial profile",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
     },
-    []
+    [state.financialProfile, authUserId, writeProfileId, toast]
   );
 
   const markAllNotificationsRead = useCallback(() => {
