@@ -18,7 +18,7 @@ import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { CategoryBadgeIcon } from "@/components/ui/category-icon";
 import { CURRENCIES } from "@/lib/constants";
-import { formatCurrency } from "@/lib/formatters";
+import { convertCurrency, formatCurrency } from "@/lib/formatters";
 import type { CurrencyCode } from "@/lib/types";
 import { cn, todayISO } from "@/lib/utils";
 
@@ -111,6 +111,30 @@ function ExpenseFormInner() {
   );
 
   const parsedAmount = Number(amount) || 0;
+
+  const selectedAccount = useMemo(
+    () => state.accounts.find((a) => a.id === accountId) ?? null,
+    [state.accounts, accountId]
+  );
+
+  const convertedToAccount = useMemo(() => {
+    if (!selectedAccount || parsedAmount <= 0) return null;
+    if (currency === selectedAccount.currency) return null;
+    return convertCurrency(
+      parsedAmount,
+      currency,
+      selectedAccount.currency,
+      state.exchangeRates
+    );
+  }, [selectedAccount, parsedAmount, currency, state.exchangeRates]);
+
+  const handleAccountChange = (nextId: string) => {
+    setAccountId(nextId);
+    if (!editingTx && nextId) {
+      const acc = state.accounts.find((a) => a.id === nextId);
+      if (acc) setCurrency(acc.currency);
+    }
+  };
 
   const handleCreateCategory = () => {
     if (!newCatName.trim()) return;
@@ -306,7 +330,7 @@ function ExpenseFormInner() {
                   <Select
                     id="tx-acc"
                     value={accountId}
-                    onChange={(e) => setAccountId(e.target.value)}
+                    onChange={(e) => handleAccountChange(e.target.value)}
                   >
                     <option value="">None</option>
                     {state.accounts.map((acc) => (
@@ -315,6 +339,18 @@ function ExpenseFormInner() {
                       </option>
                     ))}
                   </Select>
+                )}
+                {convertedToAccount !== null && selectedAccount && (
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    ≈{" "}
+                    <span className="font-medium text-[var(--foreground)]">
+                      {formatCurrency(convertedToAccount, selectedAccount.currency, {
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>{" "}
+                    will be {type === "income" ? "added to" : "deducted from"}{" "}
+                    {selectedAccount.name}
+                  </p>
                 )}
               </div>
 

@@ -150,6 +150,14 @@ export default function DashboardPage() {
     [state.transactions]
   );
 
+  const unassignedExpenses = useMemo(
+    () =>
+      state.transactions.filter(
+        (t) => t.type === "expense" && !t.accountId && !t.isInternalTransfer
+      ).length,
+    [state.transactions]
+  );
+
   const steps = [
     {
       label: "Add your main bank account",
@@ -250,6 +258,28 @@ export default function DashboardPage() {
             ))}
           </div>
         </div>
+      )}
+
+      {/* A Few Quick Fixes */}
+      {unassignedExpenses > 0 && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-[var(--warning)]/40 bg-[var(--warning-soft)]/40 px-4 py-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--warning)]">
+              A few quick fixes
+            </p>
+            <p className="text-sm font-medium text-[var(--foreground)]">
+              Assign {unassignedExpenses}{" "}
+              {unassignedExpenses === 1 ? "expense" : "expenses"} to an account
+            </p>
+          </div>
+          <Link
+            href="/transactions"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+          >
+            Review
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </Card>
       )}
 
       {/* Onboarding 4-Step Checklist */}

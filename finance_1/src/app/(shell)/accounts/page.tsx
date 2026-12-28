@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MoneyText } from "@/components/ui/money-text";
 import { AccountModal } from "@/features/accounts/account-modal";
+import { computeAccountBalance } from "@/lib/calculations";
 import { convertCurrency } from "@/lib/formatters";
 import type { Account, AccountType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -48,20 +49,33 @@ export default function AccountsPage() {
     return groups;
   }, [state.accounts]);
 
+  const balancesById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const acc of state.accounts) {
+      map.set(
+        acc.id,
+        computeAccountBalance(acc, state.transactions, state.exchangeRates)
+      );
+    }
+    return map;
+  }, [state.accounts, state.transactions, state.exchangeRates]);
+
   const totals = useMemo(() => {
     let liquid = 0;
     let cardOutstanding = 0;
     for (const acc of state.accounts) {
+      const nativeBal = balancesById.get(acc.id) ?? acc.openingBalance;
       const val = convertCurrency(
-        acc.type === "broker" ? acc.uninvestedCash ?? acc.openingBalance : acc.openingBalance,
+        nativeBal,
         acc.currency,
-        baseCurrency
+        baseCurrency,
+        state.exchangeRates
       );
       if (acc.type === "credit_card") cardOutstanding += val;
       else liquid += val;
     }
     return { liquid, cardOutstanding };
-  }, [state.accounts, baseCurrency]);
+  }, [state.accounts, balancesById, baseCurrency, state.exchangeRates]);
 
   const openNew = () => {
     setEditing(null);
@@ -146,12 +160,13 @@ export default function AccountsPage() {
                     const meta = TYPE_META[acc.type];
                     const Icon = meta.icon;
                     const displayAmount =
-                      acc.type === "broker"
+                      balancesById.get(acc.id) ??
+                      (acc.type === "broker"
                         ? acc.uninvestedCash ?? acc.openingBalance
-                        : acc.openingBalance;
+                        : acc.openingBalance);
                     const utilization =
                       acc.type === "credit_card" && acc.creditLimit && acc.creditLimit > 0
-                        ? Math.min(100, Math.max(0, (acc.openingBalance / acc.creditLimit) * 100))
+                        ? Math.min(100, Math.max(0, (displayAmount / acc.creditLimit) * 100))
                         : null;
 
                     return (

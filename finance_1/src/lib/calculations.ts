@@ -1,10 +1,12 @@
 import { convertCurrency } from "./formatters";
 import type {
+  Account,
   Asset,
   CompoundingFrequency,
   CurrencyCode,
   FinancialProfile,
   Liability,
+  Transaction,
 } from "./types";
 
 const COMPOUNDING_PER_YEAR: Record<CompoundingFrequency, number> = {
@@ -67,6 +69,46 @@ export function getEffectiveAssetValue(asset: Asset): number {
     );
   }
   return asset.currentValue;
+}
+
+/**
+ * Computes the live balance of an account from its opening balance plus all linked
+ * transactions (expense, income, transfer), converting each transaction from its
+ * native currency into the account's currency using live/fallback FX rates.
+ */
+export function computeAccountBalance(
+  account: Account,
+  transactions: Transaction[],
+  fxRates?: Record<string, number>
+): number {
+  let balance =
+    account.type === "broker"
+      ? account.uninvestedCash ?? account.openingBalance
+      : account.openingBalance;
+
+  for (const tx of transactions) {
+    const converted = convertCurrency(
+      tx.amount,
+      tx.currency,
+      account.currency,
+      fxRates
+    );
+
+    if (tx.type === "transfer") {
+      if (tx.fromAccountId === account.id) balance -= converted;
+      if (tx.toAccountId === account.id) balance += converted;
+      continue;
+    }
+
+    if (tx.accountId !== account.id) continue;
+    if (tx.type === "income") {
+      balance += account.type === "credit_card" ? -converted : converted;
+    } else if (tx.type === "expense") {
+      balance += account.type === "credit_card" ? converted : -converted;
+    }
+  }
+
+  return Math.round(balance * 100) / 100;
 }
 
 export function calculateTotalInvested(quantity?: number, unitPrice?: number): number {

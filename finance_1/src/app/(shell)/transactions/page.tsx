@@ -58,6 +58,7 @@ function TransactionsInner() {
   const baseCurrency = state.user.baseCurrency;
 
   const [filterType, setFilterType] = useState<FilterType>("all");
+  const [filterAccountId, setFilterAccountId] = useState<string>("all");
   const [monthYear, setMonthYear] = useState<string>(currentMonthKey());
   const [search, setSearch] = useState("");
   const [sortAsc, setSortAsc] = useState(false);
@@ -106,6 +107,17 @@ function TransactionsInner() {
       .filter((t) => {
         if (!t.date.startsWith(monthYear)) return false;
         if (filterType !== "all" && t.type !== filterType) return false;
+        if (filterAccountId === "unassigned") {
+          if (t.accountId || t.fromAccountId || t.toAccountId) return false;
+        } else if (filterAccountId !== "all") {
+          if (
+            t.accountId !== filterAccountId &&
+            t.fromAccountId !== filterAccountId &&
+            t.toAccountId !== filterAccountId
+          ) {
+            return false;
+          }
+        }
         if (q) {
           const catName = t.categoryId ? catMap.get(t.categoryId)?.name ?? "" : "";
           const accName = t.accountId ? accMap.get(t.accountId)?.name ?? "" : "";
@@ -264,6 +276,21 @@ function TransactionsInner() {
               className="h-9 w-full sm:w-52 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] pl-9 pr-3 text-sm text-[var(--foreground)] placeholder:text-[var(--subtle-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             />
           </div>
+
+          <Select
+            aria-label="Filter by account"
+            value={filterAccountId}
+            onChange={(e) => setFilterAccountId(e.target.value)}
+            className="h-9 w-auto min-w-[140px]"
+          >
+            <option value="all">All accounts</option>
+            <option value="unassigned">Unassigned</option>
+            {state.accounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name}
+              </option>
+            ))}
+          </Select>
 
           <Button
             variant="secondary"
