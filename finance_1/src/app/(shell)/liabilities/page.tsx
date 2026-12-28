@@ -146,7 +146,7 @@ function LiabilitiesInner() {
 
   const handleExport = () => {
     downloadCSV(
-      "finboom-liabilities.csv",
+      "finboomer-liabilities.csv",
       [
         "Name",
         "Type",

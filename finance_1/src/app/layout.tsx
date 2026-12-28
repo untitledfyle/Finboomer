@@ -20,14 +20,14 @@ const lora = Lora({
 });
 
 export const metadata: Metadata = {
-  title: "FinBoom — Personal Wealth & Expense Tracker",
+  title: "FinBoomer — Personal Wealth & Expense Tracker",
   description: "Know your true wealth at a glance. Track assets, liabilities, cash flow, budgets, and financial health.",
 };
 
 const THEME_INIT_SCRIPT = `
 (function() {
   try {
-    var saved = localStorage.getItem('finboom_theme');
+    var saved = localStorage.getItem('finboomer_theme');
     var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     if (saved === 'dark' || (!saved && prefersDark)) {
       document.documentElement.classList.add('dark');

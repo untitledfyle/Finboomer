@@ -235,7 +235,7 @@ function TransactionsInner() {
 
   const handleExport = () => {
     downloadCSV(
-      `finboom-transactions-${monthYear}.csv`,
+      `finboomer-transactions-${monthYear}.csv`,
       ["Date", "Type", "Category", "Amount", "Currency", "Description", "Account", "Tags", "Notes"],
       filtered.map((t) => [
         t.date,

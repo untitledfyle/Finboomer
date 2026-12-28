@@ -141,7 +141,7 @@ export default function ImportPage() {
   };
 
   const handleDownloadAssetTemplate = () => {
-    downloadCSV("finboom-assets-template.csv", ASSET_TEMPLATE_HEADERS, [
+    downloadCSV("finboomer-assets-template.csv", ASSET_TEMPLATE_HEADERS, [
       [
         "HDFC Bank Ltd",
         "HDFCBANK",
@@ -160,7 +160,7 @@ export default function ImportPage() {
 
   const handleDownloadTxTemplate = () => {
     const sampleAccount = state.accounts[0]?.name ?? "Primary Bank";
-    downloadCSV("finboom-transactions-template.csv", TX_TEMPLATE_HEADERS, [
+    downloadCSV("finboomer-transactions-template.csv", TX_TEMPLATE_HEADERS, [
       [
         "2026-01-10",
         "Swiggy dinner",

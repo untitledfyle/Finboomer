@@ -114,7 +114,7 @@ function WealthInsightsInner() {
 
   const handleExportSnapshots = () => {
     downloadCSV(
-      "finboom-wealth-snapshots.csv",
+      "finboomer-wealth-snapshots.csv",
       ["Date", "Net Worth", "Total Assets", "Total Liabilities", "Currency"],
       state.snapshots.map((s) => [
         s.date,

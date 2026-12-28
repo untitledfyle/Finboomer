@@ -24,7 +24,7 @@ interface LocalFeedbackItem {
   createdAt: string;
 }
 
-const FEEDBACK_KEY = "finboom_local_feedback_v1";
+const FEEDBACK_KEY = "finboomer_local_feedback_v1";
 
 export default function FeedbackPage() {
   const { toast } = useToast();
@@ -117,7 +117,7 @@ export default function FeedbackPage() {
                 id="fb-msg"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Tell us what would make FinBoom better..."
+                placeholder="Tell us what would make FinBoomer better..."
               />
             </div>
 

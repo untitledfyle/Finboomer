@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "FinBoom Wealth Tracker",
-    short_name: "FinBoom",
+    name: "FinBoomer Wealth Tracker",
+    short_name: "FinBoomer",
     description:
       "Local-first Indian personal finance & multi-currency wealth tracker.",
     start_url: "/dashboard",

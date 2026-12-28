@@ -151,7 +151,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `finboom-backup-${todayISO()}.json`;
+    link.download = `finboomer-backup-${todayISO()}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -180,7 +180,7 @@ export default function SettingsPage() {
     } catch {
       toast({
         title: "Restore failed",
-        description: "Please choose a valid FinBoom JSON backup file.",
+        description: "Please choose a valid FinBoomer JSON backup file.",
         variant: "danger",
       });
     } finally {

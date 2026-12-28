@@ -1,7 +1,7 @@
 import { createEmptyState } from "./seed";
 import type { AppState } from "./types";
 
-const LEGACY_STORAGE_KEY = "finboom_wealth_state_v1";
+const LEGACY_STORAGE_KEY = "finboomer_wealth_state_v1";
 
 function scopedKey(userId?: string | null): string {
   return userId ? `finance_cache_${userId}` : LEGACY_STORAGE_KEY;

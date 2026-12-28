@@ -105,8 +105,8 @@ export function SidebarContent({ onNavigate, onCloseMobile }: SidebarContentProp
       setDeferredPrompt(null);
       if (outcome === "accepted") {
         toast({
-          title: "FinBoom installed",
-          description: "Launch FinBoom anytime from your home screen.",
+          title: "FinBoomer installed",
+          description: "Launch FinBoomer anytime from your home screen.",
           variant: "success",
         });
       }
@@ -254,14 +254,14 @@ export function SidebarContent({ onNavigate, onCloseMobile }: SidebarContentProp
       <Modal
         open={installModalOpen}
         onClose={() => setInstallModalOpen(false)}
-        title="Install FinBoom"
-        description="Run FinBoom as a standalone app on your device."
+        title="Install FinBoomer"
+        description="Run FinBoomer as a standalone app on your device."
         maxWidth="sm"
       >
         <div className="flex flex-col gap-3 text-sm text-[var(--muted-foreground)]">
           <p>
             <strong className="text-[var(--foreground)]">Chrome / Edge:</strong>{" "}
-            Open the browser menu and select <em>Install FinBoom</em> or{" "}
+            Open the browser menu and select <em>Install FinBoomer</em> or{" "}
             <em>Add to Home Screen</em>.
           </p>
           <p>

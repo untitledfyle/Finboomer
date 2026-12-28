@@ -175,7 +175,7 @@ export default function AssetsPage() {
 
   const handleExportCSV = () => {
     downloadCSV(
-      "finboom-assets.csv",
+      "finboomer-assets.csv",
       [
         "Name",
         "Asset Class",

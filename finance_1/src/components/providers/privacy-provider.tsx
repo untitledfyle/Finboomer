@@ -9,7 +9,7 @@ interface PrivacyContextValue {
 }
 
 const PrivacyContext = createContext<PrivacyContextValue | null>(null);
-const PRIVACY_KEY = "finboom_privacy_mode";
+const PRIVACY_KEY = "finboomer_privacy_mode";
 
 export function PrivacyProvider({ children }: { children: React.ReactNode }) {
   const [privacyMode, setPrivacyModeState] = useState(false);

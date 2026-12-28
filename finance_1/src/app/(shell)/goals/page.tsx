@@ -155,7 +155,7 @@ export default function GoalsPage() {
 
   const handleExport = () => {
     downloadCSV(
-      "finboom-goals.csv",
+      "finboomer-goals.csv",
       ["Name", "Target Amount", "Effective Target", "Saved", "Currency", "Target Date", "Months Left", "Monthly Needed"],
       goalStats.map((gs) => [
         gs.goal.name,
