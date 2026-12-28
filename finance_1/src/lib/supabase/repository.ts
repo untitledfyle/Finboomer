@@ -130,11 +130,85 @@ export async function updateSupabaseMember(
   return !error;
 }
 
-export async function deleteSupabaseMember(id: string): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
+export async function deleteSupabaseMember(
+  id: string,
+  userId?: string | null
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
   const supabase = createClient();
-  const { error } = await supabase.from("members").delete().eq("id", id);
-  return !error;
+  let query = supabase.from("members").delete().eq("id", id);
+  if (userId) query = query.eq("user_id", userId);
+  const { data, error } = await query.select("id");
+  if (error || !data || data.length === 0) {
+    const msg = error?.message ?? `No row deleted from members (${id})`;
+    console.error("[Supabase DELETE]", "members", error ?? msg);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function deleteSupabaseRow(
+  table: string,
+  id: string,
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from(table)
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId)
+    .select("id");
+  if (error || !data || data.length === 0) {
+    const msg = error
+      ? `${error.code ? `[${error.code}] ` : ""}${error.message}`
+      : `No row deleted from ${table} (${id}). Check RLS DELETE policy.`;
+    console.error("[Supabase DELETE]", table, error ?? msg);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function deleteSupabaseRowsByBatch(
+  table: "assets" | "transactions",
+  batchId: string,
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { error } = await supabase
+    .from(table)
+    .delete()
+    .eq("import_batch_id", batchId)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase DELETE batch]", table, error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function deleteSupabaseBudgetsForMonth(
+  monthYear: string,
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("budgets")
+    .delete()
+    .eq("month_year", monthYear)
+    .eq("user_id", userId)
+    .select("id");
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase DELETE budgets]", monthYear, error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
 }
 
 export async function fetchUserAppState(
@@ -444,14 +518,18 @@ export async function fetchUserAppState(
 
 export async function syncLocalBackupToSupabase(
   state: AppState,
-  targetProfileId: string
+  targetProfileId: string,
+  knownUserId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isSupabaseConfigured()) {
     return { ok: false, error: "Supabase environment variables are not configured." };
   }
   const supabase = createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  const userId = userData?.user?.id;
+  let userId = knownUserId ?? undefined;
+  if (!userId) {
+    const { data: userData } = await supabase.auth.getUser();
+    userId = userData?.user?.id;
+  }
   if (!userId) {
     return { ok: false, error: "Sign in with Google first to sync data to Supabase." };
   }

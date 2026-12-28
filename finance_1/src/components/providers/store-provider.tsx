@@ -10,7 +10,14 @@ import React, {
 } from "react";
 import { financeRepository, clearLegacyLocalStorage } from "@/lib/repository";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
-import { fetchUserAppState, syncLocalBackupToSupabase } from "@/lib/supabase/repository";
+import {
+  deleteSupabaseBudgetsForMonth,
+  deleteSupabaseMember,
+  deleteSupabaseRow,
+  deleteSupabaseRowsByBatch,
+  fetchUserAppState,
+  syncLocalBackupToSupabase,
+} from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
 import { getEffectiveAssetValue } from "@/lib/calculations";
@@ -231,7 +238,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         state.members?.find((m) => m.isDefault)?.id ?? state.members?.[0]?.id;
       if (!defaultId) return;
       const timer = window.setTimeout(() => {
-        void syncLocalBackupToSupabase(state, defaultId).then((res) => {
+        void syncLocalBackupToSupabase(state, defaultId, authUserId).then((res) => {
           if (!res.ok) {
             toast({
               title: "Could not save changes",
@@ -338,6 +345,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
         return false;
       }
+      const prevMembers =
+        state.members && state.members.length > 0 ? state.members : members;
       setState((prev) => {
         const baseList =
           prev.members && prev.members.length > 0 ? prev.members : members;
@@ -349,10 +358,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             prev.activeProfileId === id ? "all" : prev.activeProfileId,
         };
       });
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseMember(id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, members: prevMembers }));
+            toast({
+              title: "Failed to delete profile",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({ title: "Profile removed", variant: "default" });
       return true;
     },
-    [members, toast]
+    [members, state.members, authUserId, toast]
   );
 
   const reorderMembers = useCallback(
@@ -523,6 +544,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         accounts: prev.accounts.filter((a) => a.id !== id),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("accounts", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              accounts: prev.accounts.some((a) => a.id === id)
+                ? prev.accounts
+                : [...prev.accounts, existing],
+            }));
+            toast({
+              title: "Failed to delete account",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({
         title: "Account deleted",
         description: existing.name,
@@ -531,7 +569,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState((prev) => ({ ...prev, accounts: [...prev.accounts, existing] })),
       });
     },
-    [state.accounts, toast]
+    [state.accounts, authUserId, toast]
   );
 
   // Assets
@@ -568,6 +606,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         assets: prev.assets.filter((a) => a.id !== id),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("assets", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              assets: prev.assets.some((a) => a.id === id)
+                ? prev.assets
+                : [existing, ...prev.assets],
+            }));
+            toast({
+              title: "Failed to delete asset",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({
         title: "Entry deleted",
         description: existing.name,
@@ -576,7 +631,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState((prev) => ({ ...prev, assets: [existing, ...prev.assets] })),
       });
     },
-    [state.assets, toast]
+    [state.assets, authUserId, toast]
   );
 
   // Liabilities
@@ -614,6 +669,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         liabilities: prev.liabilities.filter((l) => l.id !== id),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("liabilities", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              liabilities: prev.liabilities.some((l) => l.id === id)
+                ? prev.liabilities
+                : [existing, ...prev.liabilities],
+            }));
+            toast({
+              title: "Failed to delete liability",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({
         title: "Entry deleted",
         description: existing.name,
@@ -625,7 +697,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           })),
       });
     },
-    [state.liabilities, toast]
+    [state.liabilities, authUserId, toast]
   );
 
   // Snapshots
@@ -661,12 +733,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteSnapshot = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      snapshots: prev.snapshots.filter((s) => s.id !== id),
-    }));
-  }, []);
+  const deleteSnapshot = useCallback(
+    (id: string) => {
+      const existing = state.snapshots.find((s) => s.id === id);
+      setState((prev) => ({
+        ...prev,
+        snapshots: prev.snapshots.filter((s) => s.id !== id),
+      }));
+      if (existing && isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("snapshots", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              snapshots: [...prev.snapshots, existing].sort((a, b) =>
+                a.date.localeCompare(b.date)
+              ),
+            }));
+            toast({
+              title: "Failed to delete snapshot",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.snapshots, authUserId, toast]
+  );
 
   // Allocation & SIP
   const setAllocationTargets = useCallback((targets: AllocationTarget[]) => {
@@ -697,12 +790,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteCategory = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      categories: prev.categories.filter((c) => c.id !== id),
-    }));
-  }, []);
+  const deleteCategory = useCallback(
+    (id: string) => {
+      const existing = state.categories.find((c) => c.id === id);
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.filter((c) => c.id !== id),
+      }));
+      if (existing && isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("categories", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              categories: [...prev.categories, existing],
+            }));
+            toast({
+              title: "Failed to delete category",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.categories, authUserId, toast]
+  );
 
   // Transactions
   const addTransaction = useCallback(
@@ -759,6 +871,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         transactions: prev.transactions.filter((t) => t.id !== id),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("transactions", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              transactions: prev.transactions.some((t) => t.id === id)
+                ? prev.transactions
+                : [existing, ...prev.transactions],
+            }));
+            toast({
+              title: "Failed to delete transaction",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({
         title: "Entry deleted",
         description: existing.description || "Transaction removed",
@@ -770,7 +899,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           })),
       });
     },
-    [state.transactions, toast]
+    [state.transactions, authUserId, toast]
   );
 
   // Budgets
@@ -798,13 +927,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const clearMonthBudget = useCallback(
     (monthYear: string) => {
+      const removed = state.budgets.filter((b) => b.monthYear === monthYear);
       setState((prev) => ({
         ...prev,
         budgets: prev.budgets.filter((b) => b.monthYear !== monthYear),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseBudgetsForMonth(monthYear, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, budgets: [...prev.budgets, ...removed] }));
+            toast({
+              title: "Failed to clear budget",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({ title: "Budget cleared", variant: "default" });
     },
-    [toast]
+    [state.budgets, authUserId, toast]
   );
 
   // Recurring & Rules
@@ -887,12 +1029,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteRecurring = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      recurringPayments: prev.recurringPayments.filter((r) => r.id !== id),
-    }));
-  }, []);
+  const deleteRecurring = useCallback(
+    (id: string) => {
+      const existing = state.recurringPayments.find((r) => r.id === id);
+      setState((prev) => ({
+        ...prev,
+        recurringPayments: prev.recurringPayments.filter((r) => r.id !== id),
+      }));
+      if (existing && isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("recurring_payments", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              recurringPayments: [...prev.recurringPayments, existing],
+            }));
+            toast({
+              title: "Failed to delete recurring payment",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.recurringPayments, authUserId, toast]
+  );
 
   const addRule = useCallback(
     (rule: Omit<CategorisationRule, "id" | "createdAt">) => {
@@ -907,12 +1068,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const deleteRule = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      categorisationRules: prev.categorisationRules.filter((r) => r.id !== id),
-    }));
-  }, []);
+  const deleteRule = useCallback(
+    (id: string) => {
+      const existing = state.categorisationRules.find((r) => r.id === id);
+      setState((prev) => ({
+        ...prev,
+        categorisationRules: prev.categorisationRules.filter((r) => r.id !== id),
+      }));
+      if (existing && isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("categorisation_rules", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              categorisationRules: [...prev.categorisationRules, existing],
+            }));
+            toast({
+              title: "Failed to delete rule",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.categorisationRules, authUserId, toast]
+  );
 
   // Goals
   const addGoal = useCallback((goal: Omit<Goal, "id" | "createdAt">) => {
@@ -940,6 +1120,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         goals: prev.goals.filter((g) => g.id !== id),
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void deleteSupabaseRow("goals", id, authUserId).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              goals: prev.goals.some((g) => g.id === id)
+                ? prev.goals
+                : [existing, ...prev.goals],
+            }));
+            toast({
+              title: "Failed to delete goal",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
       toast({
         title: "Goal deleted",
         description: existing.name,
@@ -948,7 +1145,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setState((prev) => ({ ...prev, goals: [existing, ...prev.goals] })),
       });
     },
-    [state.goals, toast]
+    [state.goals, authUserId, toast]
   );
 
   // Import Batches
@@ -1110,6 +1307,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         importBatches: prev.importBatches.filter((b) => b.id !== batchId),
       }));
 
+      if (isSupabaseConfigured() && authUserId) {
+        void (async () => {
+          const rowsRes = await deleteSupabaseRowsByBatch(
+            isAsset ? "assets" : "transactions",
+            batchId,
+            authUserId
+          );
+          const batchRes = await deleteSupabaseRow("import_batches", batchId, authUserId);
+          if (!rowsRes.ok || !batchRes.ok) {
+            setState((prev) => ({
+              ...prev,
+              assets: prevAssets,
+              transactions: prevTxs,
+              importBatches: prev.importBatches.some((b) => b.id === batchId)
+                ? prev.importBatches
+                : [batch, ...prev.importBatches],
+            }));
+            toast({
+              title: "Failed to undo import batch",
+              description: rowsRes.error || batchRes.error,
+              variant: "danger",
+            });
+          }
+        })();
+      }
+
       toast({
         title: "Import batch undone",
         description: `Removed entries from ${batch.fileName}`,
@@ -1124,7 +1347,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         },
       });
     },
-    [state.importBatches, state.assets, state.transactions, toast]
+    [state.importBatches, state.assets, state.transactions, authUserId, toast]
   );
 
   const value = useMemo<StoreContextValue>(
