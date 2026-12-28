@@ -501,7 +501,12 @@ export default function AssetsPage() {
                       )}
                     </div>
                     <h3 className="mt-1.5 text-base font-semibold text-[var(--foreground)] truncate">
-                      {asset.name}
+                      <Link
+                        href={`/assets/${asset.id}`}
+                        className="hover:text-[var(--primary)] hover:underline cursor-pointer"
+                      >
+                        {asset.name}
+                      </Link>
                     </h3>
                   </div>
 
@@ -596,9 +601,12 @@ export default function AssetsPage() {
                     <tr key={asset.id} className="hover:bg-[var(--surface-hover)] transition-colors">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <span className="font-medium text-[var(--foreground)]">
+                          <Link
+                            href={`/assets/${asset.id}`}
+                            className="font-medium text-[var(--foreground)] hover:text-[var(--primary)] hover:underline cursor-pointer"
+                          >
                             {asset.name}
-                          </span>
+                          </Link>
                           {isAutoFD && (
                             <Badge variant="info" className="text-[10px] px-1.5 py-0">
                               Auto FD

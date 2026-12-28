@@ -34,7 +34,7 @@ interface LocalTrade {
 export default function AssetDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { state, updateAsset, deleteAsset } = useStore();
+  const { state, hydrated, updateAsset, deleteAsset } = useStore();
   const { toast } = useToast();
 
   const asset = useMemo(
@@ -49,6 +49,14 @@ export default function AssetDetailPage() {
   const [tradePrice, setTradePrice] = useState("");
   const [tradeAccountId, setTradeAccountId] = useState("");
   const [extraTrades, setExtraTrades] = useState<LocalTrade[]>([]);
+
+  if (!hydrated) {
+    return (
+      <div className="mx-auto flex max-w-4xl flex-col gap-4 py-12 text-center text-sm text-[var(--muted-foreground)]">
+        Loading asset details...
+      </div>
+    );
+  }
 
   if (!asset) {
     return (
