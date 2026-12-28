@@ -149,20 +149,34 @@ export function calculateFinancialHealth(
   profile: FinancialProfile,
   assets: Asset[],
   liabilities: Liability[],
-  baseCurrency: CurrencyCode
+  baseCurrency: CurrencyCode,
+  accounts: Account[] = [],
+  transactions: Transaction[] = [],
+  fxRates?: Record<string, number>
 ): FinancialHealthSummary {
   const totalLiabilities = liabilities.reduce(
-    (sum, l) => sum + convertCurrency(l.outstandingAmount, l.currency, baseCurrency),
+    (sum, l) =>
+      sum + convertCurrency(l.outstandingAmount, l.currency, baseCurrency, fxRates),
     0
   );
 
-  const liquidAssets = assets
+  const liquidFromAssets = assets
     .filter(isLiquidAsset)
     .reduce(
       (sum, a) =>
-        sum + convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency),
+        sum +
+        convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency, fxRates),
       0
     );
+
+  const liquidFromAccounts = accounts
+    .filter((acc) => acc.type !== "credit_card")
+    .reduce((sum, acc) => {
+      const bal = computeAccountBalance(acc, transactions, fxRates);
+      return sum + convertCurrency(Math.max(0, bal), acc.currency, baseCurrency, fxRates);
+    }, 0);
+
+  const liquidAssets = liquidFromAssets + liquidFromAccounts;
 
   const monthlyExpense = Math.max(0, profile.monthlyExpense);
   const monthlyIncome = Math.max(0, profile.monthlyIncome);
@@ -205,7 +219,8 @@ export function calculateFinancialHealth(
       ? "Underinsured"
       : "Risky";
 
-  const baseHealth = Math.max(annualIncome * 0.5, 50_000);
+  const healthFloor = convertCurrency(500_000, "INR", baseCurrency, fxRates);
+  const baseHealth = Math.max(annualIncome * 0.5, healthFloor);
   const depMultiplier = 1 + Math.max(0, profile.dependents) * 0.35;
   const healthMinCover = Math.round((baseHealth * depMultiplier) / 1000) * 1000;
   const healthGoodCover = Math.round((healthMinCover * 2) / 1000) * 1000;

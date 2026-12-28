@@ -48,9 +48,20 @@ export default function EssentialsPage() {
         profile,
         state.assets,
         state.liabilities,
-        baseCurrency
+        baseCurrency,
+        state.accounts,
+        state.transactions,
+        state.exchangeRates
       ),
-    [profile, state.assets, state.liabilities, baseCurrency]
+    [
+      profile,
+      state.assets,
+      state.liabilities,
+      baseCurrency,
+      state.accounts,
+      state.transactions,
+      state.exchangeRates,
+    ]
   );
 
   const handleSaveProfile = (e: React.FormEvent) => {
