@@ -264,6 +264,99 @@ export async function upsertSupabaseFinancialProfile(
   return { ok: true };
 }
 
+export async function upsertSupabaseUserSettings(
+  userId: string,
+  user: AppState["user"]
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { error } = await supabase.from("user_settings").upsert(
+    {
+      user_id: userId,
+      display_name: user.name,
+      email: user.email,
+      avatar_initials: user.avatarInitials,
+      base_currency: user.baseCurrency,
+      date_format: user.dateFormat,
+      privacy_default: user.privacyDefault,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" }
+  );
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase settings]", "upsert", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function insertSupabaseRule(
+  userId: string,
+  rule: { id: string; type: "expense" | "income"; keywords: string[]; categoryId: string; createdAt: string }
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { error } = await supabase.from("categorisation_rules").insert({
+    id: rule.id,
+    user_id: userId,
+    type: rule.type,
+    keywords: rule.keywords,
+    category_id: rule.categoryId,
+    created_at: rule.createdAt,
+  });
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase rules]", "insert", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function replaceSupabaseMonthBudgets(
+  userId: string,
+  profileId: string,
+  monthYear: string,
+  items: Array<{ id: string; categoryId: string; plannedAmount: number }>
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(profileId)) {
+    const error = `Invalid UUID for profile_id: ${profileId}`;
+    console.error("[Supabase budgets]", "replace", error);
+    return { ok: false, error };
+  }
+  const supabase = createClient();
+  const { error: delErr } = await supabase
+    .from("budgets")
+    .delete()
+    .eq("user_id", userId)
+    .eq("profile_id", profileId)
+    .eq("month_year", monthYear);
+  if (delErr) {
+    const msg = `${delErr.code ? `[${delErr.code}] ` : ""}${delErr.message}`;
+    console.error("[Supabase budgets]", "delete", delErr);
+    return { ok: false, error: msg };
+  }
+  if (items.length === 0) return { ok: true };
+
+  const { error: insErr } = await supabase.from("budgets").insert(
+    items.map((item) => ({
+      id: item.id,
+      user_id: userId,
+      profile_id: profileId,
+      month_year: monthYear,
+      category_id: item.categoryId,
+      planned_amount: item.plannedAmount,
+    }))
+  );
+  if (insErr) {
+    const msg = `${insErr.code ? `[${insErr.code}] ` : ""}${insErr.message}`;
+    console.error("[Supabase budgets]", "insert", insErr);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
 export async function deleteSupabaseBudgetsForMonth(
   monthYear: string,
   userId: string

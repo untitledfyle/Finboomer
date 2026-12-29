@@ -18,10 +18,13 @@ import {
   deleteSupabaseRow,
   deleteSupabaseRowsByBatch,
   fetchUserAppState,
+  insertSupabaseRule,
   isUuid,
+  replaceSupabaseMonthBudgets,
   syncLocalBackupToSupabase,
   updateSupabaseMember,
   upsertSupabaseFinancialProfile,
+  upsertSupabaseUserSettings,
 } from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
@@ -554,9 +557,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [toast]
   );
 
-  const updateUser = useCallback((patch: Partial<UserProfile>) => {
-    setState((prev) => ({ ...prev, user: { ...prev.user, ...patch } }));
-  }, []);
+  const updateUser = useCallback(
+    (patch: Partial<UserProfile>) => {
+      const prevUser = state.user;
+      const nextUser: UserProfile = { ...prevUser, ...patch };
+      setState((prev) => ({ ...prev, user: { ...prev.user, ...patch } }));
+      if (isSupabaseConfigured() && authUserId) {
+        void upsertSupabaseUserSettings(authUserId, nextUser).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, user: prevUser }));
+            toast({
+              title: "Failed to save settings",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.user, authUserId, toast]
+  );
 
   const updateFinancialProfile = useCallback(
     (patch: Partial<FinancialProfile>) => {
@@ -998,21 +1018,48 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       monthYear: string,
       items: Array<{ categoryId: string; plannedAmount: number }>
     ) => {
+      const prevBudgets = state.budgets;
+      const added: BudgetItem[] = items
+        .filter((i) => i.plannedAmount > 0)
+        .map((i) => ({
+          id:
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : generateId("bgt"),
+          profileId: writeProfileId,
+          monthYear,
+          categoryId: i.categoryId,
+          plannedAmount: i.plannedAmount,
+        }));
+
       setState((prev) => {
         const others = prev.budgets.filter((b) => b.monthYear !== monthYear);
-        const added: BudgetItem[] = items
-          .filter((i) => i.plannedAmount > 0)
-          .map((i) => ({
-            id: generateId("bgt"),
-            monthYear,
-            categoryId: i.categoryId,
-            plannedAmount: i.plannedAmount,
-          }));
         return { ...prev, budgets: [...others, ...added] };
       });
-      toast({ title: "Budget saved", variant: "success" });
+
+      if (isSupabaseConfigured() && authUserId && isUuid(writeProfileId)) {
+        void replaceSupabaseMonthBudgets(
+          authUserId,
+          writeProfileId,
+          monthYear,
+          added
+        ).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, budgets: prevBudgets }));
+            toast({
+              title: "Failed to save budget",
+              description: res.error,
+              variant: "danger",
+            });
+            return;
+          }
+          toast({ title: "Budget saved", variant: "success" });
+        });
+      } else {
+        toast({ title: "Budget saved", variant: "success" });
+      }
     },
-    [toast]
+    [state.budgets, authUserId, writeProfileId, toast]
   );
 
   const clearMonthBudget = useCallback(
@@ -1147,15 +1194,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const addRule = useCallback(
     (rule: Omit<CategorisationRule, "id" | "createdAt">) => {
+      const created: CategorisationRule = {
+        ...rule,
+        id:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : generateId("rule"),
+        createdAt: new Date().toISOString(),
+      };
       setState((prev) => ({
         ...prev,
-        categorisationRules: [
-          ...prev.categorisationRules,
-          { ...rule, id: generateId("rule"), createdAt: new Date().toISOString() },
-        ],
+        categorisationRules: [...prev.categorisationRules, created],
       }));
+      if (isSupabaseConfigured() && authUserId) {
+        void insertSupabaseRule(authUserId, created).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              categorisationRules: prev.categorisationRules.filter(
+                (r) => r.id !== created.id
+              ),
+            }));
+            toast({
+              title: "Failed to save rule",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
     },
-    []
+    [authUserId, toast]
   );
 
   const deleteRule = useCallback(
