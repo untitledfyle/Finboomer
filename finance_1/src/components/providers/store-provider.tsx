@@ -18,11 +18,13 @@ import {
   deleteSupabaseRow,
   deleteSupabaseRowsByBatch,
   fetchUserAppState,
+  insertSupabaseCategory,
   insertSupabaseRule,
   insertSupabaseSnapshot,
   isUuid,
   replaceSupabaseMonthBudgets,
   syncLocalBackupToSupabase,
+  updateSupabaseCategory,
   updateSupabaseMember,
   upsertSupabaseFinancialProfile,
   upsertSupabaseUserSettings,
@@ -990,20 +992,71 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Categories
-  const addCategory = useCallback((cat: Omit<Category, "id" | "isDefault">) => {
-    const created: Category = { ...cat, id: generateId("cat"), isDefault: false };
-    setState((prev) => ({ ...prev, categories: [...prev.categories, created] }));
-    return created;
-  }, []);
+  const addCategory = useCallback(
+    (cat: Omit<Category, "id" | "isDefault">) => {
+      const existing = state.categories.find(
+        (c) =>
+          c.type === cat.type &&
+          c.name.trim().toLowerCase() === cat.name.trim().toLowerCase()
+      );
+      if (existing) return existing;
 
-  const updateCategory = useCallback((id: string, patch: Partial<Category>) => {
-    setState((prev) => ({
-      ...prev,
-      categories: prev.categories.map((c) =>
-        c.id === id ? { ...c, ...patch } : c
-      ),
-    }));
-  }, []);
+      const created: Category = {
+        ...cat,
+        id:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : generateId("cat"),
+        isDefault: false,
+      };
+      setState((prev) => ({
+        ...prev,
+        categories: [...prev.categories, created],
+      }));
+      if (isSupabaseConfigured() && authUserId) {
+        void insertSupabaseCategory(authUserId, created).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({
+              ...prev,
+              categories: prev.categories.filter((c) => c.id !== created.id),
+            }));
+            toast({
+              title: "Failed to save category",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+      return created;
+    },
+    [state.categories, authUserId, toast]
+  );
+
+  const updateCategory = useCallback(
+    (id: string, patch: Partial<Category>) => {
+      const prevCats = state.categories;
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.map((c) =>
+          c.id === id ? { ...c, ...patch } : c
+        ),
+      }));
+      if (isSupabaseConfigured() && authUserId) {
+        void updateSupabaseCategory(authUserId, id, patch).then((res) => {
+          if (!res.ok) {
+            setState((prev) => ({ ...prev, categories: prevCats }));
+            toast({
+              title: "Failed to update category",
+              description: res.error,
+              variant: "danger",
+            });
+          }
+        });
+      }
+    },
+    [state.categories, authUserId, toast]
+  );
 
   const deleteCategory = useCallback(
     (id: string) => {

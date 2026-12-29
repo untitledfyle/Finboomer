@@ -324,6 +324,57 @@ export async function upsertSupabaseUserSettings(
   return { ok: true };
 }
 
+export async function insertSupabaseCategory(
+  userId: string,
+  cat: AppState["categories"][number]
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const { error } = await supabase.from("categories").insert({
+    id: cat.id,
+    user_id: userId,
+    name: cat.name,
+    type: cat.type,
+    icon: cat.icon,
+    color: cat.color,
+    is_default: cat.isDefault,
+    excluded_from_totals: cat.excludedFromTotals,
+  });
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase categories]", "insert", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
+export async function updateSupabaseCategory(
+  userId: string,
+  id: string,
+  patch: Partial<AppState["categories"][number]>
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  const supabase = createClient();
+  const payload: Record<string, unknown> = {};
+  if (patch.name !== undefined) payload.name = patch.name;
+  if (patch.icon !== undefined) payload.icon = patch.icon;
+  if (patch.color !== undefined) payload.color = patch.color;
+  if (patch.excludedFromTotals !== undefined) {
+    payload.excluded_from_totals = patch.excludedFromTotals;
+  }
+  const { error } = await supabase
+    .from("categories")
+    .update(payload)
+    .eq("id", id)
+    .eq("user_id", userId);
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase categories]", "update", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
 export async function insertSupabaseRule(
   userId: string,
   rule: { id: string; type: "expense" | "income"; keywords: string[]; categoryId: string; createdAt: string }
