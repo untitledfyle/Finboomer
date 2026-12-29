@@ -20,7 +20,7 @@ const lora = Lora({
 });
 
 export const metadata: Metadata = {
-  title: "FinBoomer — Personal Wealth & Expense Tracker",
+  title: "Zest — Personal Wealth & Expense Tracker",
   description: "Know your true wealth at a glance. Track assets, liabilities, cash flow, budgets, and financial health.",
 };
 
