@@ -92,6 +92,16 @@ function TransactionsInner() {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
+  useEffect(() => {
+    if (
+      filterAccountId !== "all" &&
+      filterAccountId !== "unassigned" &&
+      !state.accounts.some((a) => a.id === filterAccountId)
+    ) {
+      setFilterAccountId("all");
+    }
+  }, [filterAccountId, state.accounts]);
+
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
     [state.categories]
@@ -133,7 +143,7 @@ function TransactionsInner() {
       .sort((a, b) =>
         sortAsc ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)
       );
-  }, [state.transactions, monthYear, filterType, search, sortAsc, catMap, accMap]);
+  }, [state.transactions, monthYear, filterType, filterAccountId, search, sortAsc, catMap, accMap]);
 
   const totalForFilter = useMemo(() => {
     return filtered.reduce((sum, t) => {
