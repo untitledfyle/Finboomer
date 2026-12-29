@@ -105,8 +105,8 @@ export function SidebarContent({ onNavigate, onCloseMobile }: SidebarContentProp
       setDeferredPrompt(null);
       if (outcome === "accepted") {
         toast({
-          title: "FinBoomer installed",
-          description: "Launch FinBoomer anytime from your home screen.",
+          title: "Zest installed",
+          description: "Launch Zest anytime from your home screen.",
           variant: "success",
         });
       }
@@ -254,14 +254,14 @@ export function SidebarContent({ onNavigate, onCloseMobile }: SidebarContentProp
       <Modal
         open={installModalOpen}
         onClose={() => setInstallModalOpen(false)}
-        title="Install FinBoomer"
-        description="Run FinBoomer as a standalone app on your device."
+        title="Install Zest"
+        description="Run Zest as a standalone app on your device."
         maxWidth="sm"
       >
         <div className="flex flex-col gap-3 text-sm text-[var(--muted-foreground)]">
           <p>
             <strong className="text-[var(--foreground)]">Chrome / Edge:</strong>{" "}
-            Open the browser menu and select <em>Install FinBoomer</em> or{" "}
+            Open the browser menu and select <em>Install Zest</em> or{" "}
             <em>Add to Home Screen</em>.
           </p>
           <p>

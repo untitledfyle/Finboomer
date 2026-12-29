@@ -9,7 +9,7 @@ export function createEmptyState(): AppState {
   return {
     user: {
       id: "",
-      name: "FinBoomer User",
+      name: "Zest User",
       email: "",
       avatarInitials: "FB",
       baseCurrency: "INR",

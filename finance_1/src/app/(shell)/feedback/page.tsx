@@ -117,7 +117,7 @@ export default function FeedbackPage() {
                 id="fb-msg"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Tell us what would make FinBoomer better..."
+                placeholder="Tell us what would make Zest better..."
               />
             </div>
 

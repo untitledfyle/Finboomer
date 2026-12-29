@@ -8,7 +8,7 @@ import type {
   LiabilityType,
 } from "./types";
 
-export const APP_BRAND_NAME = "FinBoomer";
+export const APP_BRAND_NAME = "Zest";
 
 export const CURRENCIES: Array<{
   code: CurrencyCode;

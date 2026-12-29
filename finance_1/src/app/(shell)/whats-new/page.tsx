@@ -43,7 +43,7 @@ export default function WhatsNewPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">What&apos;s New</h1>
         <p className="text-sm text-[var(--muted-foreground)]">
-          Release notes and product updates for FinBoomer Wealth Tracker.
+          Release notes and product updates for Zest Wealth Tracker.
         </p>
       </div>
 

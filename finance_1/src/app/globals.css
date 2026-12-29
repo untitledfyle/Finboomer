@@ -63,43 +63,43 @@
 }
 
 .dark {
-  /* Dark Mode — Olive-Tinted Charcoal & Emerald */
-  --background: #101310;
-  --foreground: #f0f2f0;
-  --surface: #181c18;
-  --surface-elevated: #1e231e;
-  --surface-muted: #202520;
-  --surface-hover: #222722;
+  /* Dark Mode — Slate & Soft Citrus */
+  --background: #0e1014;
+  --foreground: #f3f4f6;
+  --surface: #161920;
+  --surface-elevated: #1c2029;
+  --surface-muted: #1a1e26;
+  --surface-hover: #212530;
 
-  --sidebar-bg: #141714;
-  --sidebar-border: #282d28;
-  --header-bg: #141714;
-  --header-border: #282d28;
+  --sidebar-bg: #12151b;
+  --sidebar-border: #262a35;
+  --header-bg: #12151b;
+  --header-border: #262a35;
 
-  --border: #282d28;
-  --border-strong: #373d37;
-  --input-bg: #151915;
-  --input-border: #2d332d;
+  --border: #262a35;
+  --border-strong: #343a49;
+  --input-bg: #12151b;
+  --input-border: #262a35;
 
-  --primary: #42a86c;
-  --primary-hover: #52b87c;
-  --primary-foreground: #0b1810;
-  --primary-soft: #192b20;
-  --primary-soft-foreground: #52c07f;
-  --primary-soft-border: #243c2e;
+  --primary: #f59e0b;
+  --primary-hover: #fbbf24;
+  --primary-foreground: #0e1014;
+  --primary-soft: #2a2112;
+  --primary-soft-foreground: #fbbf24;
+  --primary-soft-border: #473517;
 
-  --muted-foreground: #9ca39c;
-  --subtle-foreground: #747b74;
+  --muted-foreground: #9ca3af;
+  --subtle-foreground: #6b7280;
 
   /* Semantic */
-  --success: #42a86c;
-  --success-soft: #192b20;
-  --danger: #f06a5f;
-  --danger-soft: #311a18;
-  --warning: #e5a94c;
-  --warning-soft: #2e2414;
-  --info: #5ea0e6;
-  --info-soft: #162436;
+  --success: #34d399;
+  --success-soft: #132a22;
+  --danger: #fb7185;
+  --danger-soft: #311720;
+  --warning: #f59e0b;
+  --warning-soft: #2a2112;
+  --info: #60a5fa;
+  --info-soft: #172338;
 
   /* Allocation Segments */
   --alloc-equity: #4a90d9;
@@ -111,13 +111,13 @@
   --alloc-alternatives: #f472b6;
 
   /* Promo Card */
-  --promo-bg: #142219;
-  --promo-border: #233b2c;
-  --promo-text: #56c283;
+  --promo-bg: #211a10;
+  --promo-border: #3d2e16;
+  --promo-text: #fbbf24;
 
   /* Badge / Overlay */
   --badge-notification: #ef4444;
-  --ring: #42a86c;
+  --ring: #f59e0b;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
