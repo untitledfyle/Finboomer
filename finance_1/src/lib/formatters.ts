@@ -38,7 +38,7 @@ export function formatCurrency(
     maximumFractionDigits?: number;
   }
 ): string {
-  const { compact = false, showSign = false, maximumFractionDigits = 0 } =
+  const { compact = false, showSign = false, maximumFractionDigits = 2 } =
     options ?? {};
   const abs = Math.abs(amount);
   const locale = currency === "INR" ? "en-IN" : "en-US";
@@ -54,7 +54,7 @@ export function formatCurrency(
       formatted = `${(abs / 1_000).toFixed(1)}K`;
     } else {
       formatted = new Intl.NumberFormat(locale, {
-        minimumFractionDigits: 0,
+        minimumFractionDigits: 2,
         maximumFractionDigits,
       }).format(abs);
     }
@@ -64,7 +64,7 @@ export function formatCurrency(
     formatted = `${(abs / 1_000).toFixed(1)}K`;
   } else {
     formatted = new Intl.NumberFormat(locale, {
-      minimumFractionDigits: 0,
+      minimumFractionDigits: 2,
       maximumFractionDigits,
     }).format(abs);
   }

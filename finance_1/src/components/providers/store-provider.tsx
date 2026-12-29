@@ -19,6 +19,7 @@ import {
   deleteSupabaseRowsByBatch,
   fetchUserAppState,
   insertSupabaseRule,
+  insertSupabaseSnapshot,
   isUuid,
   replaceSupabaseMonthBudgets,
   syncLocalBackupToSupabase,
@@ -28,8 +29,8 @@ import {
 } from "@/lib/supabase/repository";
 import { createDemoState, createEmptyState } from "@/lib/seed";
 import { convertCurrency } from "@/lib/formatters";
-import { getEffectiveAssetValue } from "@/lib/calculations";
-import { generateId, todayISO } from "@/lib/utils";
+import { computeAccountBalance, getEffectiveAssetValue } from "@/lib/calculations";
+import { currentMonthKey, generateId, todayISO } from "@/lib/utils";
 import type {
   Account,
   AllocationTarget,
@@ -483,23 +484,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [state.assets, matchesProfile, baseCurrency, fxRates]
   );
 
-  const totalLiabilities = useMemo(
-    () =>
-      state.liabilities
-        .filter((l) => matchesProfile(l.profileId))
-        .reduce(
-          (sum, l) =>
-            sum +
-            convertCurrency(
-              l.outstandingAmount,
-              l.currency,
-              baseCurrency,
-              fxRates
-            ),
-          0
-        ),
-    [state.liabilities, matchesProfile, baseCurrency, fxRates]
-  );
+  const totalLiabilities = useMemo(() => {
+    const manual = state.liabilities
+      .filter((l) => matchesProfile(l.profileId))
+      .reduce(
+        (sum, l) =>
+          sum +
+          convertCurrency(
+            l.outstandingAmount,
+            l.currency,
+            baseCurrency,
+            fxRates
+          ),
+        0
+      );
+    const cc = state.accounts
+      .filter((a) => a.type === "credit_card" && matchesProfile(a.profileId))
+      .reduce((sum, a) => {
+        const bal = computeAccountBalance(a, state.transactions, fxRates);
+        return (
+          sum +
+          convertCurrency(Math.abs(bal), a.currency, baseCurrency, fxRates)
+        );
+      }, 0);
+    return manual + cc;
+  }, [
+    state.liabilities,
+    state.accounts,
+    state.transactions,
+    matchesProfile,
+    baseCurrency,
+    fxRates,
+  ]);
 
   const netWorth = totalAssets - totalLiabilities;
 
@@ -811,14 +827,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Snapshots
+  const autoSnapMonthRef = useRef<string | null>(null);
+
   const takeSnapshot = useCallback(
-    (note?: string) => {
+    (note?: string, isAuto = false) => {
+      const dateStr = todayISO();
+      const snapMonth = currentMonthKey();
       const snap: WealthSnapshot = {
-        id: generateId("snap"),
-        date: todayISO(),
-        totalAssets: Math.round(totalAssets),
-        totalLiabilities: Math.round(totalLiabilities),
-        netWorth: Math.round(netWorth),
+        id:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : generateId("snap"),
+        profileId: writeProfileId,
+        date: dateStr,
+        snapshotMonth: snapMonth,
+        isAuto,
+        totalAssets: Math.round(totalAssets * 100) / 100,
+        totalLiabilities: Math.round(totalLiabilities * 100) / 100,
+        netWorth: Math.round(netWorth * 100) / 100,
         note,
       };
       setState((prev) => ({
@@ -827,21 +853,100 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           a.date.localeCompare(b.date)
         ),
       }));
-      toast({ title: "Snapshot saved", variant: "success" });
+      if (isSupabaseConfigured() && authUserId && isUuid(writeProfileId)) {
+        void insertSupabaseSnapshot(authUserId, writeProfileId, snap).then(
+          (res) => {
+            if (!res.ok) {
+              setState((prev) => ({
+                ...prev,
+                snapshots: prev.snapshots.filter((s) => s.id !== snap.id),
+              }));
+              toast({
+                title: "Failed to save snapshot",
+                description: res.error,
+                variant: "danger",
+              });
+              return;
+            }
+            if (!isAuto) toast({ title: "Snapshot saved", variant: "success" });
+          }
+        );
+      } else if (!isAuto) {
+        toast({ title: "Snapshot saved", variant: "success" });
+      }
       return snap;
     },
-    [totalAssets, totalLiabilities, netWorth, toast]
+    [totalAssets, totalLiabilities, netWorth, writeProfileId, authUserId, toast]
   );
 
-  const addPastSnapshot = useCallback((snap: Omit<WealthSnapshot, "id">) => {
-    const created: WealthSnapshot = { ...snap, id: generateId("snap") };
-    setState((prev) => ({
-      ...prev,
-      snapshots: [...prev.snapshots, created].sort((a, b) =>
-        a.date.localeCompare(b.date)
-      ),
-    }));
-  }, []);
+  // Auto-take a monthly snapshot once hydrated if none exists for current local YYYY-MM
+  useEffect(() => {
+    if (!hydrated || !authUserId || !isUuid(writeProfileId)) return;
+    const ym = currentMonthKey();
+    if (autoSnapMonthRef.current === `${authUserId}:${ym}`) return;
+    const hasAnyData =
+      state.accounts.length > 0 ||
+      state.assets.length > 0 ||
+      state.liabilities.length > 0;
+    if (!hasAnyData) return;
+
+    const existsForMonth = state.snapshots.some(
+      (s) => (s.snapshotMonth ?? s.date.slice(0, 7)) === ym
+    );
+    if (existsForMonth) {
+      autoSnapMonthRef.current = `${authUserId}:${ym}`;
+      return;
+    }
+    autoSnapMonthRef.current = `${authUserId}:${ym}`;
+    takeSnapshot("Auto monthly snapshot", true);
+  }, [
+    hydrated,
+    authUserId,
+    writeProfileId,
+    state.accounts.length,
+    state.assets.length,
+    state.liabilities.length,
+    state.snapshots,
+    takeSnapshot,
+  ]);
+
+  const addPastSnapshot = useCallback(
+    (snap: Omit<WealthSnapshot, "id">) => {
+      const created: WealthSnapshot = {
+        ...snap,
+        profileId: writeProfileId,
+        snapshotMonth: snap.date.slice(0, 7),
+        id:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : generateId("snap"),
+      };
+      setState((prev) => ({
+        ...prev,
+        snapshots: [...prev.snapshots, created].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        ),
+      }));
+      if (isSupabaseConfigured() && authUserId && isUuid(writeProfileId)) {
+        void insertSupabaseSnapshot(authUserId, writeProfileId, created).then(
+          (res) => {
+            if (!res.ok) {
+              setState((prev) => ({
+                ...prev,
+                snapshots: prev.snapshots.filter((s) => s.id !== created.id),
+              }));
+              toast({
+                title: "Failed to save past snapshot",
+                description: res.error,
+                variant: "danger",
+              });
+            }
+          }
+        );
+      }
+    },
+    [writeProfileId, authUserId, toast]
+  );
 
   const deleteSnapshot = useCallback(
     (id: string) => {

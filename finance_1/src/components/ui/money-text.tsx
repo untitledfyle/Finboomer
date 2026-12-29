@@ -20,7 +20,7 @@ export function MoneyText({
   currency = "INR",
   compact = false,
   showSign = false,
-  maximumFractionDigits = 0,
+  maximumFractionDigits = 2,
   className,
   maskAsDots = false,
 }: MoneyTextProps) {

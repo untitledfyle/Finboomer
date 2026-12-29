@@ -19,13 +19,29 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Label } from "@/components/ui/input";
 import { MoneyText } from "@/components/ui/money-text";
 import { calculateFinancialHealth } from "@/lib/calculations";
+import { convertCurrency } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 export default function EssentialsPage() {
   const { state, updateFinancialProfile } = useStore();
   const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
-  const profile = state.financialProfile;
+  const rawProfile = state.financialProfile;
+  const storedCurrency = rawProfile.inputCurrency ?? baseCurrency;
+
+  const profile = useMemo(() => {
+    if (storedCurrency === baseCurrency) return rawProfile;
+    const conv = (n: number) =>
+      Math.round(convertCurrency(n, storedCurrency, baseCurrency, state.exchangeRates) * 100) / 100;
+    return {
+      ...rawProfile,
+      monthlyIncome: conv(rawProfile.monthlyIncome),
+      monthlyExpense: conv(rawProfile.monthlyExpense),
+      monthlySavings: conv(rawProfile.monthlySavings),
+      termInsuranceCover: conv(rawProfile.termInsuranceCover),
+      healthInsuranceCover: conv(rawProfile.healthInsuranceCover),
+    };
+  }, [rawProfile, storedCurrency, baseCurrency, state.exchangeRates]);
 
   const [profileOpen, setProfileOpen] = useState(profile.monthlyExpense <= 0);
   const [coverageOpen, setCoverageOpen] = useState(false);

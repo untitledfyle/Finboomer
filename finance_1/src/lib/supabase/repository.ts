@@ -229,6 +229,38 @@ export async function deleteSupabaseRowsByBatch(
   return { ok: true };
 }
 
+export async function insertSupabaseSnapshot(
+  userId: string,
+  profileId: string,
+  snap: AppState["snapshots"][number]
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) return { ok: true };
+  if (!isUuid(profileId)) {
+    const error = `Invalid UUID for profile_id: ${profileId}`;
+    console.error("[Supabase snapshots]", "insert", error);
+    return { ok: false, error };
+  }
+  const supabase = createClient();
+  const { error } = await supabase.from("snapshots").insert({
+    id: snap.id,
+    user_id: userId,
+    profile_id: profileId,
+    date: snap.date,
+    snapshot_month: snap.snapshotMonth ?? snap.date.slice(0, 7),
+    is_auto: Boolean(snap.isAuto),
+    net_worth: snap.netWorth,
+    total_assets: snap.totalAssets,
+    total_liabilities: snap.totalLiabilities,
+    note: snap.note ?? null,
+  });
+  if (error) {
+    const msg = `${error.code ? `[${error.code}] ` : ""}${error.message}`;
+    console.error("[Supabase snapshots]", "insert", error);
+    return { ok: false, error: msg };
+  }
+  return { ok: true };
+}
+
 export async function upsertSupabaseFinancialProfile(
   userId: string,
   profileId: string,
@@ -252,6 +284,7 @@ export async function upsertSupabaseFinancialProfile(
       term_insurance_cover: profile.termInsuranceCover,
       health_insurance_cover: profile.healthInsuranceCover,
       dependents: profile.dependents,
+      input_currency: profile.inputCurrency ?? "INR",
       updated_at: profile.updatedAt || new Date().toISOString(),
     },
     { onConflict: "user_id,profile_id" }
@@ -493,6 +526,9 @@ export async function fetchUserAppState(
       termInsuranceCover: Number(fp?.term_insurance_cover ?? 0),
       healthInsuranceCover: Number(fp?.health_insurance_cover ?? 0),
       dependents: Number(fp?.dependents ?? 0),
+      inputCurrency: (typeof fp?.input_currency === "string"
+        ? fp.input_currency
+        : "INR") as AppState["user"]["baseCurrency"],
       updatedAt: String(fp?.updated_at ?? new Date().toISOString()),
     },
     accounts: (accountsRes.data ?? []).map((a) => ({
@@ -563,6 +599,8 @@ export async function fetchUserAppState(
       id: String(sn.id),
       profileId: sn.profile_id ? String(sn.profile_id) : undefined,
       date: String(sn.date),
+      snapshotMonth: sn.snapshot_month ? String(sn.snapshot_month) : undefined,
+      isAuto: Boolean(sn.is_auto),
       netWorth: Number(sn.net_worth ?? 0),
       totalAssets: Number(sn.total_assets ?? 0),
       totalLiabilities: Number(sn.total_liabilities ?? 0),
@@ -700,6 +738,22 @@ export async function syncLocalBackupToSupabase(
     return { ok: false, error: "Sign in with Google first to sync data to Supabase." };
   }
   if (!isUuid(targetProfileId)) {
+    if (state.importBatches.length > 0) {
+      await supabase.from("import_batches").upsert(
+        state.importBatches.map((b) => ({
+          id: b.id,
+          user_id: userId,
+          profile_id: safePid(b.profileId),
+          source_type: b.sourceType,
+          source_name: b.sourceName ?? null,
+          file_name: b.fileName,
+          row_count: b.rowCount,
+          record_ids: b.recordIds ?? [],
+          created_at: b.createdAt,
+        }))
+      );
+    }
+
     return { ok: true };
   }
   const safePid = (pid?: string) => (isUuid(pid) ? pid : targetProfileId);
@@ -807,6 +861,22 @@ export async function syncLocalBackupToSupabase(
           is_internal_transfer: Boolean(t.isInternalTransfer),
           import_batch_id: t.importBatchId ?? null,
           created_at: t.createdAt,
+        }))
+      );
+    }
+
+    if (state.importBatches.length > 0) {
+      await supabase.from("import_batches").upsert(
+        state.importBatches.map((b) => ({
+          id: b.id,
+          user_id: userId,
+          profile_id: safePid(b.profileId),
+          source_type: b.sourceType,
+          source_name: b.sourceName ?? null,
+          file_name: b.fileName,
+          row_count: b.rowCount,
+          record_ids: b.recordIds ?? [],
+          created_at: b.createdAt,
         }))
       );
     }

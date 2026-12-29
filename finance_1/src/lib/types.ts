@@ -95,6 +95,7 @@ export interface FinancialProfile {
   termInsuranceCover: number;
   healthInsuranceCover: number;
   dependents: number;
+  inputCurrency?: CurrencyCode;
   updatedAt: string;
 }
 
@@ -173,6 +174,8 @@ export interface WealthSnapshot {
   id: string;
   profileId?: string;
   date: string;
+  snapshotMonth?: string;
+  isAuto?: boolean;
   netWorth: number;
   totalAssets: number;
   totalLiabilities: number;
