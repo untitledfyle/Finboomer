@@ -1,0 +1,107 @@
+{
+  "expo": {
+    "name": "Zest",
+    "slug": "zest-mobile",
+    "version": "1.0.0",
+    "scheme": "zest",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0E1014",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.zest.finance"
+    },
+    "android": {
+      "package": "com.zest.finance",
+      "adaptiveIcon": {
+        "backgroundColor": "#0E1014",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "color": "#F59E0B"
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "IncomeWidget",
+              "displayName": "Add Income",
+              "description": "Quickly log income in Zest.",
+              "android": {
+                "minWidth": 40,
+                "minHeight": 40,
+                "targetCellWidth": 1,
+                "targetCellHeight": 1,
+                "resizeMode": "none",
+                "initialLayout": "./widgets/IncomeWidget.tsx"
+              }
+            },
+            {
+              "name": "ExpenseWidget",
+              "displayName": "Add Expense",
+              "description": "Quickly log an expense in Zest.",
+              "android": {
+                "minWidth": 40,
+                "minHeight": 40,
+                "targetCellWidth": 1,
+                "targetCellHeight": 1,
+                "resizeMode": "none",
+                "initialLayout": "./widgets/ExpenseWidget.tsx"
+              }
+            }
+          ]
+        }
+      ],
+      "expo-web-browser"
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ExpoWidgetsTarget",
+                  "bundleIdentifier": "com.zest.finance.ExpoWidgetsTarget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.zest.finance"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "a80eb297-5ac5-4948-8922-99951ae2915f"
+      }
+    }
+  }
+}
