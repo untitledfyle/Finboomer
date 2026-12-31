@@ -8,11 +8,13 @@ import {
 } from 'lucide-react-native';
 import React from 'react';
 import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FloatingAddButton } from '@/components/FloatingAddButton';
 import { useTheme } from '@/theme/colors';
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -23,9 +25,9 @@ export default function TabsLayout() {
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
             borderTopWidth: 1,
-            height: 64,
+            height: 64 + insets.bottom,
             paddingTop: 6,
-            paddingBottom: 10,
+            paddingBottom: 10 + insets.bottom,
             elevation: 0,
           },
           tabBarActiveTintColor: colors.primary,

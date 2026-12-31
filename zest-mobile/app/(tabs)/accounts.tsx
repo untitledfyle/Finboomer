@@ -130,7 +130,11 @@ export default function AccountsScreen() {
                     currency={acc.currency}
                     style={[styles.rowAmount, { color: colors.text }]}
                   />
-                  <Pressable onPress={() => openEdit(acc)} hitSlop={10}>
+                  <Pressable
+                    onPress={() => openEdit(acc)}
+                    hitSlop={10}
+                    accessibilityLabel={`Edit ${acc.name}`}
+                  >
                     <MoreVertical size={18} color={colors.textSubtle} />
                   </Pressable>
                 </View>
@@ -191,7 +195,11 @@ export default function AccountsScreen() {
                       currency={card.currency}
                       style={[styles.rowAmount, { color: colors.expense }]}
                     />
-                    <Pressable onPress={() => openEdit(card)} hitSlop={10}>
+                    <Pressable
+                      onPress={() => openEdit(card)}
+                      hitSlop={10}
+                      accessibilityLabel={`Edit ${card.name}`}
+                    >
                       <MoreVertical size={18} color={colors.textSubtle} />
                     </Pressable>
                   </View>

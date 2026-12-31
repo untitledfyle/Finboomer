@@ -2,12 +2,12 @@ import React from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { spacing, useTheme } from '@/theme/colors';
 
@@ -20,67 +20,70 @@ interface SheetModalProps {
 
 export function SheetModal({ visible, title, onClose, children }: SheetModalProps) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
     >
-      <Pressable
-        style={[styles.backdrop, { backgroundColor: colors.overlay }]}
-        onPress={onClose}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.avoid}
+      {/* The app draws edge-to-edge, so Android doesn't resize for the keyboard either. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.avoid}>
+        <Pressable
+          style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]}
+          onPress={onClose}
+          accessibilityLabel="Close"
+        />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              paddingBottom: 28 + insets.bottom,
+            },
+          ]}
         >
-          <Pressable
-            onPress={(e) => e.stopPropagation()}
-            style={[
-              styles.sheet,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.handleWrap}>
-              <View style={[styles.handle, { backgroundColor: colors.borderStrong }]} />
-            </View>
-            <View style={styles.header}>
-              <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-              <Pressable
-                onPress={onClose}
-                hitSlop={10}
-                style={[
-                  styles.closeBtn,
-                  { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
-                ]}
-              >
-                <X size={18} color={colors.textMuted} strokeWidth={2} />
-              </Pressable>
-            </View>
-            {children}
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Pressable>
+          <View style={styles.handleWrap}>
+            <View style={[styles.handle, { backgroundColor: colors.borderStrong }]} />
+          </View>
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              hitSlop={10}
+              style={[
+                styles.closeBtn,
+                { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+              ]}
+            >
+              <X size={18} color={colors.textMuted} strokeWidth={2} />
+            </Pressable>
+          </View>
+          {children}
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  avoid: {
     flex: 1,
     justifyContent: 'flex-end',
-  },
-  avoid: {
-    width: '100%',
   },
   sheet: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,
     paddingHorizontal: spacing.screenX,
-    paddingBottom: 28,
+    // Needs a parent with a definite height, or the sheet clips its own content.
     maxHeight: '90%',
   },
   handleWrap: {

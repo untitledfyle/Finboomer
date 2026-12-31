@@ -59,7 +59,7 @@ export interface SaveTransactionInput {
   id?: string;
   type: TransactionType;
   amount: number;
-  currency: CurrencyCode;
+  currency: SupportedCurrency;
   categoryId?: string;
   accountId?: string;
   fromAccountId?: string;
@@ -76,9 +76,10 @@ export interface SaveAccountInput {
   type: Account['type'];
   institution?: string;
   last4?: string;
-  currency: CurrencyCode;
+  currency: SupportedCurrency;
   openingBalance: number;
   creditLimit?: number;
+  uninvestedCash?: number;
   notes?: string;
 }
 
@@ -87,7 +88,7 @@ export interface SaveAssetInput {
   name: string;
   category: string;
   productType?: string;
-  currency: CurrencyCode;
+  currency: SupportedCurrency;
   investedAmount: number;
   currentValue: number;
   notes?: string;
@@ -98,7 +99,7 @@ export interface SaveGoalInput {
   name: string;
   targetAmount: number;
   manualSavedAmount: number;
-  currency: CurrencyCode;
+  currency: SupportedCurrency;
   targetDate: string;
   template?: string;
   notes?: string;
@@ -124,7 +125,6 @@ interface AppContextValue {
   reminderEnabled: boolean;
   setReminderEnabled: (enabled: boolean) => Promise<void>;
   setBaseCurrency: (currency: CurrencyCode) => Promise<void>;
-  setCustomExchangeRate: (from: CurrencyCode, rateToAed: number) => Promise<void>;
 
   // Navigation helper for deep tab/sub-tab links
   moneySubTab: 'transactions' | 'budget' | 'insights';
@@ -170,7 +170,8 @@ interface AppContextValue {
   // Sync / session
   syncNow: (overrideUserId?: string) => Promise<SyncResult | null>;
   refreshCatalog: () => Promise<void>;
-  clearLocalCacheOnly: () => Promise<void>;
+  /** Re-downloads everything. Resolves to an error message if it was not safe to clear. */
+  clearLocalCacheOnly: () => Promise<string | null>;
   signOut: () => Promise<void>;
   getCategoryById: (id?: string) => Category | undefined;
   getAccountById: (id?: string) => Account | undefined;
@@ -205,6 +206,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [exchangeRates, setExchangeRates] = useState<Record<string, number>>({});
 
   const syncingRef = useRef(false);
+  const resyncRequestedRef = useRef(false);
   const wasWifiRef = useRef(false);
   const configured = isSupabaseConfigured();
 
@@ -223,6 +225,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setThemeModeState(snap.themeMode);
     setReminderEnabledState(snap.reminderEnabled);
     setPendingCount(snap.pendingCount);
+    return snap;
   }, []);
 
   const syncNow = useCallback(
@@ -235,7 +238,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSyncState('error');
         return { ok: false, pushed: 0, failed: 1, error: msg };
       }
-      if (!targetUserId || syncingRef.current) return null;
+      if (!targetUserId) {
+        setSyncState('error');
+        setSyncError('You are signed out. Sign in from the More tab to sync.');
+        return { ok: false, pushed: 0, failed: 0, error: 'Signed out' };
+      }
+      if (syncingRef.current) {
+        // Changes made mid-sync may have missed this pass, so run another one after it.
+        resyncRequestedRef.current = true;
+        return null;
+      }
 
       const net = await NetInfo.fetch();
       if (!net.isConnected || net.isInternetReachable === false) {
@@ -248,8 +260,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSyncState('syncing');
       setSyncError(null);
       try {
-        const result = await syncWithSupabase(targetUserId);
-        await hydrateFromLocal();
+        let result: SyncResult;
+        do {
+          resyncRequestedRef.current = false;
+          result = await syncWithSupabase(targetUserId);
+          await hydrateFromLocal();
+        } while (resyncRequestedRef.current && result.ok);
         if (result.ok) {
           setSyncState('synced');
           setSyncError(null);
@@ -274,15 +290,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     async function boot() {
-      await hydrateFromLocal();
+      try {
+        const snap = await hydrateFromLocal();
+        // Offline-first: with cached data, don't hold the UI while the session is restored.
+        // Refreshing an expired token without a connection can take a long time.
+        const cached =
+          snap.lastSyncedAt || snap.members.length || snap.accounts.length || snap.transactions.length;
+        if (active && cached) setReady(true);
+      } catch (err) {
+        console.warn('Could not load local data', err);
+      }
       ensureNotificationPermissions().catch(() => {});
 
-      if (configured) {
-        const { data } = await supabase.auth.getSession();
-        if (active) setSession(data.session);
+      try {
+        if (configured) {
+          const { data } = await supabase.auth.getSession();
+          if (active) setSession(data.session);
+        }
+      } catch (err) {
+        console.warn('Could not restore the session', err);
+      } finally {
+        if (active) setReady(true);
       }
-
-      if (active) setReady(true);
     }
 
     boot();
@@ -312,7 +341,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (!online) {
         setSyncState('offline');
-      } else if (wifi && !wasWifiRef.current && session?.user?.id && configured) {
+      } else {
+        setSyncState((prev) => (prev === 'offline' ? 'idle' : prev));
+      }
+      if (wifi && !wasWifiRef.current && session?.user?.id && configured) {
         void syncNow();
       }
 
@@ -338,15 +370,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await setMeta('base_currency', currency);
   }, []);
 
-  const setCustomExchangeRate = useCallback(
-    async (from: CurrencyCode, rateToAed: number) => {
-      const next = { ...exchangeRates, [from]: rateToAed };
-      setExchangeRates(next);
-      await setMeta('exchange_rates', JSON.stringify(next));
-    },
-    [exchangeRates]
-  );
-
   const setReminderEnabled = useCallback(async (enabled: boolean) => {
     setReminderEnabledState(enabled);
     await setMeta('reminder_enabled', enabled ? 'true' : 'false');
@@ -368,6 +391,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Keep local catalog quietly
     }
   }, [configured, hydrateFromLocal, isOnline, session?.user?.id]);
+
+  // Saves are complete once stored locally; the UI must not wait for the network.
+  const syncInBackground = useCallback(() => {
+    if (isWifi && session?.user?.id && configured) {
+      void syncNow();
+    } else if (!isOnline) {
+      setSyncState('offline');
+    }
+  }, [configured, isOnline, isWifi, session?.user?.id, syncNow]);
 
   const defaultMemberId = useMemo(
     () => (members.find((m) => m.isDefault) ?? members[0])?.id,
@@ -412,19 +444,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await saveLocalTransactionAndEnqueue(tx);
       await hydrateFromLocal();
 
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      } else if (!isOnline) {
-        setSyncState('offline');
-      }
+      syncInBackground();
     },
-    [accounts, categories, configured, defaultMemberId, hydrateFromLocal, isOnline, isWifi, session?.user?.id, syncNow]
+    [accounts, categories, defaultMemberId, hydrateFromLocal, syncInBackground]
   );
 
   const updateTransaction = useCallback(
     async (input: SaveTransactionInput & { id: string }) => {
       const existing = transactions.find((t) => t.id === input.id);
       const selectedCat = categories.find((c) => c.id === input.categoryId);
+      const previousCat = categories.find((c) => c.id === existing?.categoryId);
+      // An auto-filled description is just the category name, so it follows the category.
+      const typedDescription = input.description?.trim();
+      const description =
+        typedDescription && typedDescription !== previousCat?.name ? typedDescription : undefined;
       const tx: Transaction = {
         id: input.id,
         profileId: existing?.profileId ?? defaultMemberId,
@@ -437,7 +470,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fromAccountId: input.type === 'transfer' ? input.fromAccountId : undefined,
         toAccountId: input.type === 'transfer' ? input.toAccountId : undefined,
         description:
-          input.description?.trim() ||
+          description ||
           selectedCat?.name ||
           existing?.description ||
           'Transaction',
@@ -451,58 +484,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       await saveLocalTransactionAndEnqueue(tx);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [categories, configured, defaultMemberId, hydrateFromLocal, isWifi, session?.user?.id, syncNow, transactions]
+    [categories, defaultMemberId, hydrateFromLocal, syncInBackground, transactions]
   );
 
   const deleteTransaction = useCallback(
     async (id: string) => {
       await deleteLocalTransactionAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const saveAccount = useCallback(
     async (input: SaveAccountInput) => {
+      // Keep fields the form doesn't show, otherwise an edit would erase them on the server.
+      const existing = input.id ? accounts.find((a) => a.id === input.id) : undefined;
       const acc: Account = {
         id: input.id ?? Crypto.randomUUID(),
-        profileId: defaultMemberId,
+        profileId: existing?.profileId ?? defaultMemberId,
         type: input.type,
         name: input.name.trim(),
-        institution: input.institution?.trim() || undefined,
+        institution: (input.institution ?? existing?.institution)?.trim() || undefined,
         last4: input.last4?.trim().slice(-4) || undefined,
         currency: input.currency,
         openingBalance: Math.round(input.openingBalance * 100) / 100,
         creditLimit:
           input.creditLimit != null ? Math.round(input.creditLimit * 100) / 100 : undefined,
-        notes: input.notes?.trim() || undefined,
+        uninvestedCash:
+          input.uninvestedCash != null
+            ? Math.round(input.uninvestedCash * 100) / 100
+            : existing?.uninvestedCash,
+        notes: (input.notes ?? existing?.notes)?.trim() || undefined,
         pendingSync: true,
       };
       await saveLocalAccountAndEnqueue(acc);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, defaultMemberId, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [accounts, defaultMemberId, hydrateFromLocal, syncInBackground]
   );
 
   const deleteAccount = useCallback(
     async (id: string) => {
       await deleteLocalAccountAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const saveAsset = useCallback(
@@ -513,34 +544,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id: input.id ?? Crypto.randomUUID(),
         profileId: existing?.profileId ?? defaultMemberId,
         category: input.category,
-        productType: input.productType ?? input.category,
+        productType:
+          input.productType ??
+          (existing?.category === input.category ? existing.productType : input.category),
         name: input.name.trim(),
         currency: input.currency,
         investedAmount: Math.round(input.investedAmount * 100) / 100,
         currentValue: Math.round(input.currentValue * 100) / 100,
-        notes: input.notes?.trim() || undefined,
+        accountId: existing?.accountId,
+        notes: (input.notes ?? existing?.notes)?.trim() || undefined,
         updatedAt: now,
         createdAt: existing?.createdAt ?? now,
         pendingSync: true,
       };
       await saveLocalAssetAndEnqueue(asset);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [assets, configured, defaultMemberId, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [assets, defaultMemberId, hydrateFromLocal, syncInBackground]
   );
 
   const deleteAsset = useCallback(
     async (id: string) => {
       await deleteLocalAssetAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const saveBudget = useCallback(
@@ -560,22 +590,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       await saveLocalBudgetAndEnqueue(budget);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [budgets, configured, defaultMemberId, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [budgets, defaultMemberId, hydrateFromLocal, syncInBackground]
   );
 
   const deleteBudget = useCallback(
     async (id: string) => {
       await deleteLocalBudgetAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const saveGoal = useCallback(
@@ -590,28 +616,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         currency: input.currency,
         targetDate: input.targetDate,
         manualSavedAmount: Math.round(input.manualSavedAmount * 100) / 100,
-        notes: input.notes?.trim() || undefined,
+        notes: (input.notes ?? existing?.notes)?.trim() || undefined,
         createdAt: existing?.createdAt ?? new Date().toISOString(),
         pendingSync: true,
       };
       await saveLocalGoalAndEnqueue(goal);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, defaultMemberId, goals, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [defaultMemberId, goals, hydrateFromLocal, syncInBackground]
   );
 
   const deleteGoal = useCallback(
     async (id: string) => {
       await deleteLocalGoalAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const saveCategory = useCallback(
@@ -627,35 +649,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       await saveLocalCategoryAndEnqueue(cat);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const deleteCategory = useCallback(
     async (id: string) => {
       await deleteLocalCategoryAndEnqueue(id);
       await hydrateFromLocal();
-      if (isWifi && session?.user?.id && configured) {
-        await syncNow();
-      }
+      syncInBackground();
     },
-    [configured, hydrateFromLocal, isWifi, session?.user?.id, syncNow]
+    [hydrateFromLocal, syncInBackground]
   );
 
   const clearLocalCacheOnly = useCallback(async () => {
+    if (!session?.user?.id || !configured) return 'Sign in first, so your data can be downloaded again.';
+    if (syncingRef.current) return 'A sync is running. Try again when it finishes.';
+    // Push first: clearing also empties the queue, which would lose unsynced changes.
+    const result = await syncNow();
+    if (!result?.ok) {
+      return `Nothing was cleared, because syncing failed first: ${result?.error ?? 'sync is busy'}`;
+    }
     await clearLocalUserData();
     await hydrateFromLocal();
-    if (session?.user?.id && configured) {
-      await syncNow(session.user.id);
-    }
+    await syncNow();
+    return null;
   }, [configured, hydrateFromLocal, session?.user?.id, syncNow]);
 
   const signOut = useCallback(async () => {
     if (configured) {
-      await supabase.auth.signOut();
+      // 'local' always removes this device's session, even without a connection.
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    }
+    // A sync still in flight would write the old data back after it is cleared.
+    resyncRequestedRef.current = false;
+    while (syncingRef.current) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     await clearLocalUserData();
     await hydrateFromLocal();
@@ -773,7 +803,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reminderEnabled,
       setReminderEnabled,
       setBaseCurrency,
-      setCustomExchangeRate,
       moneySubTab,
       setMoneySubTab,
       wealthSubTab,
@@ -853,7 +882,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveGoal,
       session,
       setBaseCurrency,
-      setCustomExchangeRate,
       setReminderEnabled,
       setThemeMode,
       signOut,

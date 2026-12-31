@@ -16,11 +16,11 @@ import { TopBar } from '@/components/TopBar';
 import { useApp } from '@/context/AppContext';
 import {
   convertCurrency,
+  getEntryCurrencies,
   sanitizeDecimalInput,
-  SUPPORTED_ENTRY_CURRENCIES,
 } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { Asset, CurrencyCode } from '@/types/finance';
+import type { Asset, SupportedCurrency } from '@/types/finance';
 
 const SUB_TABS = [
   { id: 'assets', label: 'Assets' },
@@ -61,9 +61,10 @@ export default function WealthScreen() {
   const [editing, setEditing] = useState<Asset | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('equity');
-  const [currency, setCurrency] = useState<CurrencyCode>('INR');
+  const [currency, setCurrency] = useState<SupportedCurrency>('INR');
   const [currentValue, setCurrentValue] = useState('');
   const [investedAmount, setInvestedAmount] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
   const openNew = () => {
     setEditing(null);
@@ -72,6 +73,7 @@ export default function WealthScreen() {
     setCurrency(baseCurrency === 'INR' ? 'INR' : 'AED');
     setCurrentValue('');
     setInvestedAmount('');
+    setError(null);
     setModalOpen(true);
   };
 
@@ -79,14 +81,18 @@ export default function WealthScreen() {
     setEditing(asset);
     setName(asset.name);
     setCategory(asset.category);
-    setCurrency(asset.currency === 'INR' ? 'INR' : 'AED');
+    setCurrency(asset.currency);
     setCurrentValue(String(asset.currentValue));
     setInvestedAmount(String(asset.investedAmount));
+    setError(null);
     setModalOpen(true);
   };
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setError('Enter an asset name.');
+      return;
+    }
     await saveAsset({
       id: editing?.id,
       name: name.trim(),
@@ -116,7 +122,11 @@ export default function WealthScreen() {
   const liabilityAccounts = useMemo(
     () =>
       accounts.filter(
-        (a) => a.type === 'credit_card' || (accountBalances[a.id] ?? 0) < 0
+        (a) =>
+          // A card with a negative balance is overpaid, so nothing is owed on it.
+          a.type === 'credit_card'
+            ? (accountBalances[a.id] ?? 0) > 0
+            : (accountBalances[a.id] ?? 0) < 0
       ),
     [accountBalances, accounts]
   );
@@ -354,7 +364,8 @@ export default function WealthScreen() {
                 style={[styles.bigValue, { color: colors.text }]}
               />
               <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
-                Custom assets value: {totalCustomAssets.toFixed(0)} {baseCurrency}
+                Custom assets value:{' '}
+                <AmountText amount={totalCustomAssets} currency={baseCurrency} hideDecimalsIfWhole />
               </Text>
             </View>
 
@@ -473,7 +484,7 @@ export default function WealthScreen() {
           </ScrollView>
 
           <View style={styles.curRow}>
-            {SUPPORTED_ENTRY_CURRENCIES.map((code) => {
+            {getEntryCurrencies(editing?.currency).map((code) => {
               const active = currency === code;
               return (
                 <Pressable
@@ -520,6 +531,10 @@ export default function WealthScreen() {
               { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
             ]}
           />
+
+          {error ? (
+            <Text style={[styles.rowMeta, { color: colors.expense }]}>{error}</Text>
+          ) : null}
 
           <Pressable
             onPress={() => void handleSave()}

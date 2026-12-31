@@ -10,13 +10,14 @@ import {
 } from 'react-native';
 import { useApp } from '@/context/AppContext';
 import {
+  getEntryCurrencies,
   getTodayIso,
+  isValidIsoDate,
   parseAmount,
   sanitizeDecimalInput,
-  SUPPORTED_ENTRY_CURRENCIES,
 } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { CurrencyCode, Transaction } from '@/types/finance';
+import type { SupportedCurrency, Transaction } from '@/types/finance';
 import { SheetModal } from './SheetModal';
 
 interface EditTransactionModalProps {
@@ -37,7 +38,7 @@ export function EditTransactionModal({
   } = useApp();
 
   const [rawAmount, setRawAmount] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>('INR');
+  const [currency, setCurrency] = useState<SupportedCurrency>('INR');
   const [accountId, setAccountId] = useState<string | undefined>();
   const [fromAccountId, setFromAccountId] = useState<string | undefined>();
   const [toAccountId, setToAccountId] = useState<string | undefined>();
@@ -51,7 +52,7 @@ export function EditTransactionModal({
   useEffect(() => {
     if (!transaction) return;
     setRawAmount(String(transaction.amount));
-    setCurrency(transaction.currency === 'INR' ? 'INR' : 'AED');
+    setCurrency(transaction.currency);
     setAccountId(transaction.accountId);
     setFromAccountId(transaction.fromAccountId);
     setToAccountId(transaction.toAccountId);
@@ -77,6 +78,11 @@ export function EditTransactionModal({
       setError('Enter an amount greater than 0.');
       return;
     }
+    const txDate = date.trim() || transaction.date;
+    if (!isValidIsoDate(txDate)) {
+      setError('Enter a real date as YYYY-MM-DD.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -91,7 +97,7 @@ export function EditTransactionModal({
         categoryId: isTransfer ? undefined : categoryId,
         description: description.trim() || transaction.description,
         notes: notes.trim() || undefined,
-        date: date.trim() || transaction.date,
+        date: txDate,
         isInternalTransfer: isTransfer,
       });
       onClose();
@@ -159,7 +165,7 @@ export function EditTransactionModal({
           <View style={styles.curField}>
             <Text style={[styles.label, { color: colors.textMuted }]}>Currency</Text>
             <View style={styles.curRow}>
-              {SUPPORTED_ENTRY_CURRENCIES.map((code) => {
+              {getEntryCurrencies(transaction.currency).map((code) => {
                 const active = currency === code;
                 return (
                   <Pressable

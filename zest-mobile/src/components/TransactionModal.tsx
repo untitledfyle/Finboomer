@@ -3,7 +3,6 @@ import { Calendar, ChevronDown, ChevronUp, X } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,13 +14,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '@/context/AppContext';
 import {
   formatShortDate,
+  getEntryCurrencies,
   getTodayIso,
+  isValidIsoDate,
   parseAmount,
   sanitizeDecimalInput,
-  SUPPORTED_ENTRY_CURRENCIES,
+  getCurrencySymbol,
 } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { CurrencyCode } from '@/types/finance';
+import type { SupportedCurrency } from '@/types/finance';
 
 interface TransactionModalProps {
   type: 'income' | 'expense';
@@ -64,11 +65,9 @@ export function TransactionModal({ type }: TransactionModalProps) {
   const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(
     accounts[0]?.id
   );
-  const [currency, setCurrency] = useState<CurrencyCode>(() => {
-    const firstAccCur = accounts[0]?.currency;
-    if (firstAccCur === 'INR' || firstAccCur === 'AED') return firstAccCur;
-    return baseCurrency === 'INR' ? 'INR' : 'AED';
-  });
+  const [currency, setCurrency] = useState<SupportedCurrency>(
+    () => accounts[0]?.currency ?? (baseCurrency === 'INR' ? 'INR' : 'AED')
+  );
   const [currencyTouched, setCurrencyTouched] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | undefined>(
     filteredCategories[0]?.id
@@ -88,7 +87,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
     if (!selectedAccountId && accounts.length > 0) {
       const first = accounts[0];
       setSelectedAccountId(first.id);
-      if (!currencyTouched && (first.currency === 'INR' || first.currency === 'AED')) {
+      if (!currencyTouched) {
         setCurrency(first.currency);
       }
     }
@@ -97,12 +96,16 @@ export function TransactionModal({ type }: TransactionModalProps) {
   const handleSelectAccount = (accountId: string) => {
     setSelectedAccountId(accountId);
     const acc = accounts.find((a) => a.id === accountId);
-    if (acc && (acc.currency === 'INR' || acc.currency === 'AED')) {
+    if (acc) {
       setCurrency(acc.currency);
     }
   };
 
   const parsed = parseAmount(rawAmount);
+  const accountCurrency = accounts.find((a) => a.id === selectedAccountId)?.currency;
+  // The first sync replaces the fallback categories, so a remembered id may be gone.
+  const activeCategoryId =
+    filteredCategories.find((c) => c.id === selectedCategoryId)?.id ?? filteredCategories[0]?.id;
 
   const dateLabel =
     date === todayIso
@@ -116,6 +119,12 @@ export function TransactionModal({ type }: TransactionModalProps) {
       setError('Enter an amount greater than 0');
       return;
     }
+    const txDate = date.trim() || todayIso;
+    if (!isValidIsoDate(txDate)) {
+      setShowDatePicker(true);
+      setError('Enter a real date as YYYY-MM-DD.');
+      return;
+    }
     setError(null);
     setSaving(true);
     try {
@@ -124,9 +133,9 @@ export function TransactionModal({ type }: TransactionModalProps) {
         amount: parsed,
         currency,
         accountId: selectedAccountId ?? accounts[0]?.id,
-        categoryId: selectedCategoryId ?? filteredCategories[0]?.id,
+        categoryId: activeCategoryId,
         notes: notes.trim() || undefined,
-        date: date.trim() || todayIso,
+        date: txDate,
       });
       if (router.canGoBack()) {
         router.back();
@@ -155,7 +164,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
     >
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <View style={styles.header}>
           <Text style={[styles.title, { color: accent }]}>
@@ -268,7 +277,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
             ]}
           >
             <View style={styles.currencyRow}>
-              {SUPPORTED_ENTRY_CURRENCIES.map((code) => {
+              {getEntryCurrencies(accountCurrency).map((code) => {
                 const active = currency === code;
                 return (
                   <Pressable
@@ -300,7 +309,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
 
             <View style={styles.amountInputRow}>
               <Text style={[styles.currencySymbol, { color: colors.textSubtle }]}>
-                {currency === 'INR' ? '₹' : 'AED'}
+                {getCurrencySymbol(currency).trim()}
               </Text>
               <TextInput
                 value={rawAmount}
@@ -367,8 +376,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
               keyboardShouldPersistTaps="handled"
             >
               {filteredCategories.map((cat) => {
-                const active =
-                  (selectedCategoryId ?? filteredCategories[0]?.id) === cat.id;
+                const active = activeCategoryId === cat.id;
                 return (
                   <Pressable
                     key={cat.id}
@@ -456,7 +464,7 @@ export function TransactionModal({ type }: TransactionModalProps) {
               {saving
                 ? 'Saving...'
                 : parsed > 0
-                ? `Save ${currency === 'INR' ? '₹' : 'AED '}${parsed.toFixed(2)}`
+                ? `Save ${getCurrencySymbol(currency)}${parsed.toFixed(2)}`
                 : 'Save'}
             </Text>
           </Pressable>

@@ -1,4 +1,7 @@
+import { FALLBACK_CATEGORIES } from './categories';
+import { normalizeExchangeRates } from './currencies';
 import {
+  clearLocalUserData,
   getMeta,
   getOutboxEntries,
   markOutboxFailure,
@@ -16,6 +19,8 @@ import type {
   Category,
   Goal,
   Member,
+  OutboxEntity,
+  OutboxEntry,
   SupportedCurrency,
   Transaction,
 } from '@/types/finance';
@@ -47,6 +52,72 @@ async function resolveDefaultMemberId(userId: string): Promise<string | null> {
   return data?.[0]?.id ? String(data[0].id) : null;
 }
 
+/** Parents first, so upserts never reference a row that hasn't been pushed yet. */
+const PUSH_ORDER: OutboxEntity[] = [
+  'category',
+  'account',
+  'asset',
+  'goal',
+  'budget',
+  'transaction',
+];
+
+/** Upserts in dependency order, then deletes in reverse (children before parents). */
+function sortForPush(entries: OutboxEntry[]): OutboxEntry[] {
+  const rank = (e: OutboxEntry) => {
+    const i = PUSH_ORDER.indexOf(e.entity);
+    return e.operation === 'upsert' ? i : 2 * PUSH_ORDER.length - i;
+  };
+  return [...entries].sort((a, b) => rank(a) - rank(b));
+}
+
+const FALLBACK_CATEGORY_IDS = new Set(FALLBACK_CATEGORIES.map((c) => c.id));
+
+/**
+ * Entries made before the first sync use fallback ids ("cat_food"), while the server's
+ * seeded ids carry a per-user prefix ("<user>_cat_food"). Returns a lookup between them.
+ */
+async function buildFallbackCategoryMap(
+  userId: string,
+  entries: OutboxEntry[]
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const usesFallback = entries.some((e) => {
+    if (e.operation !== 'upsert') return false;
+    const { categoryId } = JSON.parse(e.payload) as { categoryId?: string };
+    return Boolean(categoryId && FALLBACK_CATEGORY_IDS.has(categoryId));
+  });
+  if (!usesFallback) return map;
+
+  const { data } = await supabase.from('categories').select('id').eq('user_id', userId);
+  const serverIds = (data ?? []).map((c) => String(c.id));
+  for (const id of FALLBACK_CATEGORY_IDS) {
+    const match = serverIds.find((s) => s === id || s.endsWith(`_${id}`));
+    if (match) map.set(id, match);
+  }
+  return map;
+}
+
+const PAGE_SIZE = 1000;
+
+/** Supabase returns at most 1000 rows per request, so read transactions page by page. */
+async function fetchAllTransactions(userId: string) {
+  const rows: Record<string, unknown>[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
 export async function syncWithSupabase(userId: string): Promise<SyncResult> {
   if (!isSupabaseConfigured()) {
     return { ok: false, pushed: 0, failed: 0, error: 'Supabase not configured' };
@@ -57,7 +128,17 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
   let firstError: string | undefined;
 
   const defaultMemberId = await resolveDefaultMemberId(userId);
-  const outbox = await getOutboxEntries();
+
+  // Never push one person's cached changes into another person's account.
+  const previousUserId = await getMeta('last_user_id');
+  if (previousUserId && previousUserId !== userId) {
+    await clearLocalUserData();
+  }
+  await setMeta('last_user_id', userId);
+
+  const outbox = sortForPush(await getOutboxEntries());
+  const fallbackCategories = await buildFallbackCategoryMap(userId, outbox);
+  const toServerCategoryId = (id?: string) => (id ? fallbackCategories.get(id) ?? id : id);
 
   // 1. Push queued offline mutations across all entities
   for (const entry of outbox) {
@@ -95,7 +176,7 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
           amount: tx.amount,
           currency: tx.currency,
           date: tx.date,
-          category_id: tx.categoryId ?? null,
+          category_id: toServerCategoryId(tx.categoryId) ?? null,
           account_id: tx.accountId ?? null,
           from_account_id: tx.fromAccountId ?? null,
           to_account_id: tx.toAccountId ?? null,
@@ -157,7 +238,7 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
           user_id: userId,
           profile_id: profileId,
           month_year: budget.monthYear,
-          category_id: budget.categoryId,
+          category_id: toServerCategoryId(budget.categoryId),
           planned_amount: budget.plannedAmount,
         });
         if (error) throw new Error(error.message);
@@ -174,7 +255,6 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
           name: goal.name,
           target_amount: goal.targetAmount,
           currency: goal.currency,
-          inflation_adjusted: false,
           target_date: goal.targetDate,
           manual_saved_amount: goal.manualSavedAmount,
           notes: goal.notes ?? null,
@@ -196,7 +276,7 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
         if (error) throw new Error(error.message);
       }
 
-      await removeOutboxEntry(entry.id, entry.entity);
+      await removeOutboxEntry(entry);
       pushed += 1;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sync failed';
@@ -227,12 +307,7 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
     supabase.from('accounts').select('*').eq('user_id', userId),
     supabase.from('assets').select('*').eq('user_id', userId),
     supabase.from('goals').select('*').eq('user_id', userId),
-    supabase
-      .from('transactions')
-      .select('*')
-      .eq('user_id', userId)
-      .order('date', { ascending: false })
-      .order('created_at', { ascending: false }),
+    fetchAllTransactions(userId),
     supabase.from('budgets').select('*').eq('user_id', userId),
   ]);
 
@@ -351,9 +426,13 @@ export async function syncWithSupabase(userId: string): Promise<SyncResult> {
   const baseCurrency = (savedBaseCurrency ||
     settings?.base_currency ||
     'INR') as SupportedCurrency;
+  // The rates are relative to the web app's base currency, not this device's display currency.
   const exchangeRates =
     settings?.exchange_rates && typeof settings.exchange_rates === 'object'
-      ? (settings.exchange_rates as Record<string, number>)
+      ? normalizeExchangeRates(
+          settings.exchange_rates as Record<string, number>,
+          (settings.base_currency as SupportedCurrency) || 'INR'
+        )
       : {};
 
   await replaceSyncedCache({

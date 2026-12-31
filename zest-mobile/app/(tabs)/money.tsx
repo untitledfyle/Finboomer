@@ -56,6 +56,7 @@ export default function MoneyScreen() {
   const [editingBudget, setEditingBudget] = useState<BudgetItem | null>(null);
   const [budgetCatId, setBudgetCatId] = useState<string>('');
   const [budgetAmount, setBudgetAmount] = useState('');
+  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'expense'),
@@ -117,7 +118,7 @@ export default function MoneyScreen() {
   const spentByCategory = useMemo(() => {
     const map: Record<string, number> = {};
     for (const tx of monthTransactions) {
-      if (tx.type !== 'expense' || !tx.categoryId) continue;
+      if (tx.type !== 'expense' || tx.isInternalTransfer || !tx.categoryId) continue;
       const cat = getCategoryById(tx.categoryId);
       if (cat?.excludedFromTotals) continue;
       map[tx.categoryId] =
@@ -156,6 +157,7 @@ export default function MoneyScreen() {
     setEditingBudget(null);
     setBudgetCatId(expenseCategories[0]?.id ?? '');
     setBudgetAmount('');
+    setBudgetError(null);
     setBudgetModalOpen(true);
   };
 
@@ -163,12 +165,23 @@ export default function MoneyScreen() {
     setEditingBudget(b);
     setBudgetCatId(b.categoryId);
     setBudgetAmount(String(b.plannedAmount));
+    setBudgetError(null);
     setBudgetModalOpen(true);
   };
 
   const handleSaveBudget = async () => {
     const amount = Number.parseFloat(budgetAmount) || 0;
-    if (!budgetCatId || amount <= 0) return;
+    if (!budgetCatId || amount <= 0) {
+      setBudgetError('Choose a category and enter a limit greater than 0.');
+      return;
+    }
+    const duplicate = monthBudgets.some(
+      (b) => b.categoryId === budgetCatId && b.id !== editingBudget?.id
+    );
+    if (duplicate) {
+      setBudgetError('This category already has a budget this month. Tap that budget to edit it.');
+      return;
+    }
     await saveBudget({
       id: editingBudget?.id,
       monthYear,
@@ -412,7 +425,8 @@ export default function MoneyScreen() {
                           { color: active ? colors.amber : colors.text },
                         ]}
                       >
-                        {c.name} · {Math.round(c.total)}
+                        {c.name} ·{' '}
+                        <AmountText amount={Math.round(c.total)} currency={baseCurrency} hideDecimalsIfWhole />
                       </Text>
                     </Pressable>
                   );
@@ -546,7 +560,8 @@ export default function MoneyScreen() {
                       />
                     </View>
                     <Text style={[styles.rowMeta, { color: colors.textSubtle }]}>
-                      of {b.plannedAmount.toFixed(0)} {baseCurrency}
+                      of{' '}
+                      <AmountText amount={b.plannedAmount} currency={baseCurrency} hideDecimalsIfWhole />
                     </Text>
                   </Pressable>
                 );
@@ -676,6 +691,10 @@ export default function MoneyScreen() {
               { backgroundColor: colors.background, borderColor: colors.border, color: colors.text },
             ]}
           />
+
+          {budgetError ? (
+            <Text style={[styles.rowMeta, { color: colors.expense }]}>{budgetError}</Text>
+          ) : null}
 
           <Pressable
             onPress={() => void handleSaveBudget()}

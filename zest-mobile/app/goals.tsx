@@ -14,9 +14,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AmountText } from '@/components/AmountText';
 import { SheetModal } from '@/components/SheetModal';
 import { useApp } from '@/context/AppContext';
-import { sanitizeDecimalInput, SUPPORTED_ENTRY_CURRENCIES } from '@/lib/currencies';
+import { getEntryCurrencies, isValidIsoDate, parseAmount, sanitizeDecimalInput } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { CurrencyCode, Goal } from '@/types/finance';
+import type { Goal, SupportedCurrency } from '@/types/finance';
 
 export default function GoalsScreen() {
   const router = useRouter();
@@ -28,8 +28,11 @@ export default function GoalsScreen() {
   const [name, setName] = useState('');
   const [target, setTarget] = useState('');
   const [saved, setSaved] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>(baseCurrency === 'INR' ? 'INR' : 'AED');
-  const [targetDate, setTargetDate] = useState('2028-12-31');
+  const [currency, setCurrency] = useState<SupportedCurrency>(baseCurrency === 'INR' ? 'INR' : 'AED');
+  // End of the year two years from now, so the default never ends up in the past.
+  const defaultTargetDate = `${new Date().getFullYear() + 2}-12-31`;
+  const [targetDate, setTargetDate] = useState(defaultTargetDate);
+  const [error, setError] = useState<string | null>(null);
 
   const openNew = () => {
     setEditing(null);
@@ -37,7 +40,8 @@ export default function GoalsScreen() {
     setTarget('');
     setSaved('0');
     setCurrency(baseCurrency === 'INR' ? 'INR' : 'AED');
-    setTargetDate('2028-12-31');
+    setTargetDate(defaultTargetDate);
+    setError(null);
     setModalOpen(true);
   };
 
@@ -46,20 +50,34 @@ export default function GoalsScreen() {
     setName(g.name);
     setTarget(String(g.targetAmount));
     setSaved(String(g.manualSavedAmount));
-    setCurrency(g.currency === 'INR' ? 'INR' : 'AED');
+    setCurrency(g.currency);
     setTargetDate(g.targetDate);
+    setError(null);
     setModalOpen(true);
   };
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setError('Enter a goal name.');
+      return;
+    }
+    const targetAmount = parseAmount(target);
+    if (targetAmount <= 0) {
+      setError('Enter a target amount greater than 0.');
+      return;
+    }
+    const goalDate = targetDate.trim() || defaultTargetDate;
+    if (!isValidIsoDate(goalDate)) {
+      setError('Enter a real date as YYYY-MM-DD.');
+      return;
+    }
     await saveGoal({
       id: editing?.id,
       name: name.trim(),
-      targetAmount: Number.parseFloat(target) || 0,
+      targetAmount,
       manualSavedAmount: Number.parseFloat(saved) || 0,
       currency,
-      targetDate: targetDate.trim() || '2028-12-31',
+      targetDate: goalDate,
     });
     setModalOpen(false);
   };
@@ -120,7 +138,9 @@ export default function GoalsScreen() {
                 <View style={styles.metaRow}>
                   <AmountText amount={g.manualSavedAmount} currency={g.currency} style={[styles.meta, { color: colors.textMuted }]} />
                   <Text style={[styles.meta, { color: colors.textSubtle }]}>
-                    Target: {g.targetAmount.toFixed(0)} · {g.targetDate}
+                    Target:{' '}
+                    <AmountText amount={g.targetAmount} currency={g.currency} hideDecimalsIfWhole />
+                    {` · ${g.targetDate}`}
                   </Text>
                 </View>
               </Pressable>
@@ -130,10 +150,10 @@ export default function GoalsScreen() {
       </ScrollView>
 
       <SheetModal visible={modalOpen} title={editing ? 'Edit Goal' : 'New Goal'} onClose={() => setModalOpen(false)}>
-        <View style={styles.modalBody}>
+        <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
           <TextInput value={name} onChangeText={setName} placeholder="Goal name" placeholderTextColor={colors.textSubtle} style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]} />
           <View style={styles.curRow}>
-            {SUPPORTED_ENTRY_CURRENCIES.map((code) => (
+            {getEntryCurrencies(editing?.currency).map((code) => (
               <Pressable key={code} onPress={() => setCurrency(code)} style={[styles.curPill, { backgroundColor: currency === code ? colors.primarySoft : colors.background, borderColor: currency === code ? colors.primaryBorder : colors.border }]}>
                 <Text style={{ fontWeight: '700', color: currency === code ? colors.primary : colors.textMuted }}>{code}</Text>
               </Pressable>
@@ -142,6 +162,7 @@ export default function GoalsScreen() {
           <TextInput value={target} onChangeText={(t) => setTarget(sanitizeDecimalInput(t))} placeholder="Target amount" placeholderTextColor={colors.textSubtle} keyboardType="decimal-pad" style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]} />
           <TextInput value={saved} onChangeText={(t) => setSaved(sanitizeDecimalInput(t))} placeholder="Saved so far" placeholderTextColor={colors.textSubtle} keyboardType="decimal-pad" style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]} />
           <TextInput value={targetDate} onChangeText={setTargetDate} placeholder="Target date (YYYY-MM-DD)" placeholderTextColor={colors.textSubtle} style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }]} />
+          {error ? <Text style={{ color: colors.expense, fontSize: 13 }}>{error}</Text> : null}
           <Pressable onPress={() => void handleSave()} style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
             <Text style={{ color: colors.primaryForeground, fontWeight: '700', fontSize: 15 }}>Save Goal</Text>
           </Pressable>
@@ -150,7 +171,7 @@ export default function GoalsScreen() {
               <Text style={{ color: colors.expense, fontWeight: '600' }}>Delete Goal</Text>
             </Pressable>
           ) : null}
-        </View>
+        </ScrollView>
       </SheetModal>
     </SafeAreaView>
   );

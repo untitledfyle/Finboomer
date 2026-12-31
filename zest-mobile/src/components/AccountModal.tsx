@@ -9,9 +9,9 @@ import {
   View,
 } from 'react-native';
 import { useApp } from '@/context/AppContext';
-import { sanitizeDecimalInput, SUPPORTED_ENTRY_CURRENCIES } from '@/lib/currencies';
+import { getEntryCurrencies, sanitizeDecimalInput } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { Account, AccountType, CurrencyCode } from '@/types/finance';
+import type { Account, AccountType, SupportedCurrency } from '@/types/finance';
 import { SheetModal } from './SheetModal';
 
 interface AccountModalProps {
@@ -33,7 +33,7 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('bank');
   const [last4, setLast4] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>(
+  const [currency, setCurrency] = useState<SupportedCurrency>(
     baseCurrency === 'INR' ? 'INR' : 'AED'
   );
   const [openingBalance, setOpeningBalance] = useState('');
@@ -47,8 +47,15 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
       setName(account.name);
       setType(account.type);
       setLast4(account.last4 ?? '');
-      setCurrency(account.currency === 'INR' ? 'INR' : 'AED');
-      setOpeningBalance(String(account.openingBalance ?? 0));
+      setCurrency(account.currency);
+      // A broker account's balance is its uninvested cash, not its opening balance.
+      setOpeningBalance(
+        String(
+          account.type === 'broker'
+            ? account.uninvestedCash ?? account.openingBalance
+            : account.openingBalance
+        )
+      );
       setCreditLimit(account.creditLimit != null ? String(account.creditLimit) : '');
     } else {
       setName('');
@@ -67,6 +74,8 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
       return;
     }
     setSaving(true);
+    const balance = Number.parseFloat(openingBalance) || 0;
+    const isBroker = account?.type === 'broker' && type === 'broker';
     setError(null);
     try {
       await saveAccount({
@@ -75,7 +84,8 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
         type,
         last4: last4.trim() || undefined,
         currency,
-        openingBalance: Number.parseFloat(openingBalance) || 0,
+        openingBalance: isBroker ? account.openingBalance : balance,
+        uninvestedCash: isBroker ? balance : undefined,
         creditLimit:
           type === 'credit_card' && creditLimit
             ? Number.parseFloat(creditLimit) || undefined
@@ -174,7 +184,7 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
           <View style={styles.half}>
             <Text style={[styles.label, { color: colors.textMuted }]}>Currency</Text>
             <View style={styles.row}>
-              {SUPPORTED_ENTRY_CURRENCIES.map((code) => {
+              {getEntryCurrencies(account?.currency).map((code) => {
                 const active = currency === code;
                 return (
                   <Pressable
@@ -202,7 +212,11 @@ export function AccountModal({ visible, onClose, account }: AccountModalProps) {
 
         <View style={styles.field}>
           <Text style={[styles.label, { color: colors.textMuted }]}>
-            {type === 'credit_card' ? 'Opening Outstanding' : 'Starting Balance'}
+            {type === 'credit_card'
+              ? 'Opening Outstanding'
+              : type === 'broker'
+              ? 'Uninvested Cash'
+              : 'Starting Balance'}
           </Text>
           <TextInput
             value={openingBalance}

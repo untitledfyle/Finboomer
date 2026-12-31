@@ -32,7 +32,8 @@ export default function CalculatorsScreen() {
     if (p <= 0 || n <= 0) return 0;
     if (annual === 0) return p / n;
     const r = annual / 12 / 100;
-    return (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+    // This form stays finite for very long terms, where (1 + r)^n overflows.
+    return (p * r) / (1 - Math.pow(1 + r, -n));
   }, [loanMonths, loanPrincipal, loanRate]);
 
   return (
