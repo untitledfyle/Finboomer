@@ -27,6 +27,7 @@ import {
   ASSET_PRODUCT_TYPES,
   COMMON_ASSET_TYPES,
   CURRENCIES,
+  CURRENCY_MAP,
   GEOGRAPHY_OPTIONS,
 } from "@/lib/constants";
 import {
@@ -39,7 +40,8 @@ import type {
   CompoundingFrequency,
   CurrencyCode,
 } from "@/lib/types";
-import { cn, todayISO } from "@/lib/utils";
+import { convertCurrency } from "@/lib/formatters";
+import { cn, isValidISODate, todayISO } from "@/lib/utils";
 
 function AssetWizardInner() {
   const router = useRouter();
@@ -182,6 +184,29 @@ function AssetWizardInner() {
     return () => clearTimeout(timer);
   }, [ticker, selectedType, stockScope, priceSymbol]);
 
+  /** Works out the current value from a live price, in the asset's own currency. */
+  const applyLiveValue = (
+    price: number | undefined,
+    quoted: CurrencyCode | undefined,
+    qty: number,
+    to: CurrencyCode
+  ) => {
+    if (!price || !(qty > 0)) return;
+    const value = convertCurrency(qty * price, quoted ?? to, to, state.exchangeRates);
+    setCurrentValue(String(Math.round(value * 100) / 100));
+  };
+
+  const clearPriceLink = () => {
+    setPriceSymbol("");
+    setPriceProvider(undefined);
+    setPriceCurrency(undefined);
+    setLastUnitPrice(undefined);
+    setUseSpotMetalPrice(false);
+    setTicker("");
+    setSearchResults([]);
+    setSearchError("");
+  };
+
   const handleSelectLiveMatch = async (match: {
     symbol: string;
     name: string;
@@ -208,13 +233,16 @@ function AssetWizardInner() {
         results?: Array<{ price: number; currency: string; ok: boolean; error?: string }>;
       };
       const q = data.results?.[0];
-      if (q?.ok && q.price > 0) {
+      if (q?.ok && q.price > 0 && !(q.currency in CURRENCY_MAP)) {
+        clearPriceLink();
+        setSearchError(
+          `${match.symbol} is priced in ${q.currency}, which isn't supported. Enter the value manually.`
+        );
+      } else if (q?.ok && q.price > 0) {
+        const quoted = q.currency as CurrencyCode;
         setLastUnitPrice(q.price);
-        setPriceCurrency(q.currency as CurrencyCode);
-        const qty = Number(quantity) || 0;
-        if (qty > 0) {
-          setCurrentValue(String(Math.round(qty * q.price)));
-        }
+        setPriceCurrency(quoted);
+        applyLiveValue(q.price, quoted, Number(quantity) || 0, currency);
         toast({
           title: `Linked ${match.symbol}`,
           description: `Latest price: ${q.currency} ${q.price}`,
@@ -228,15 +256,18 @@ function AssetWizardInner() {
     }
   };
 
-  const handleToggleSpotMetal = async (checked: boolean) => {
-    setUseSpotMetalPrice(checked);
+  const handleToggleSpotMetal = async (
+    checked: boolean,
+    metal: "gold" | "silver" = metalType,
+    fineness: typeof purity = purity
+  ) => {
     if (!checked) {
-      setPriceProvider(undefined);
-      setPriceSymbol("");
-      setLastUnitPrice(undefined);
+      clearPriceLink();
       return;
     }
-    const sym = metalType === "silver" ? "XAG" : "XAU";
+    setUseSpotMetalPrice(true);
+    setLastUnitPrice(undefined);
+    const sym = metal === "silver" ? "XAG" : "XAU";
     setPriceProvider("frankfurter_metal");
     setPriceSymbol(sym);
     setFetchingSpot(true);
@@ -250,7 +281,7 @@ function AssetWizardInner() {
               assetId: "spot",
               symbol: sym,
               provider: "frankfurter_metal",
-              purity,
+              purity: fineness,
             },
           ],
         }),
@@ -262,10 +293,9 @@ function AssetWizardInner() {
       if (q?.ok && q.price > 0) {
         setLastUnitPrice(q.price);
         setPriceCurrency("INR");
-        const qty = Number(quantity) || 0;
-        if (qty > 0) {
-          setCurrentValue(String(Math.round(qty * q.price)));
-        }
+        applyLiveValue(q.price, "INR", Number(quantity) || 0, currency);
+      } else {
+        throw new Error("No spot rate");
       }
     } catch {
       toast({
@@ -336,6 +366,8 @@ function AssetWizardInner() {
   }, [typeSearch]);
 
   const handleSelectType = (type: AssetProductType) => {
+    // A price link belongs to one kind of asset
+    if (type !== selectedType) clearPriceLink();
     setSelectedType(type);
     setStep(2);
     if (!editingAsset) {
@@ -352,7 +384,7 @@ function AssetWizardInner() {
     setUnitPrice("");
     setBoughtOn("");
     setInvestedManual("");
-    setTicker("");
+    clearPriceLink();
     setInterestRate("");
     setMaturityDate("");
     setGeography("");
@@ -367,10 +399,21 @@ function AssetWizardInner() {
       toast({ title: "Asset name is required", variant: "danger" });
       return;
     }
-    const effectiveVal =
-      selectedType === "bank_fd" && autoUpdate && previewFDValue > 0
-        ? Math.round(previewFDValue)
-        : Number(currentValue) || 0;
+    if (
+      (boughtOn && !isValidISODate(boughtOn)) ||
+      (selectedType === "bank_fd" && maturityDate && !isValidISODate(maturityDate))
+    ) {
+      toast({ title: "Enter valid dates", variant: "danger" });
+      return;
+    }
+    const usesFDValue = selectedType === "bank_fd" && autoUpdate && previewFDValue > 0;
+    if (!usesFDValue && currentValue.trim() === "") {
+      toast({ title: "Current value is required", variant: "danger" });
+      return;
+    }
+    const effectiveVal = usesFDValue
+      ? Math.round(previewFDValue)
+      : Number(currentValue) || 0;
 
     const invested = isUnitBased
       ? autoInvested || Number(investedManual) || 0
@@ -391,7 +434,8 @@ function AssetWizardInner() {
       unitPrice: isUnitBased && Number(unitPrice) > 0 ? Number(unitPrice) : undefined,
       investedAmount: invested,
       currentValue: effectiveVal,
-      boughtOn: boughtOn || undefined,
+      // A fixed deposit needs a start date to grow from
+      boughtOn: boughtOn || (selectedType === "bank_fd" ? todayISO() : undefined),
       accountId: accountId || undefined,
       countInMonthly,
       interestRate: selectedType === "bank_fd" ? Number(interestRate) || undefined : undefined,
@@ -407,7 +451,11 @@ function AssetWizardInner() {
       priceProvider: priceProvider || undefined,
       priceCurrency: priceCurrency || undefined,
       lastUnitPrice: lastUnitPrice || undefined,
-      lastPriceSyncAt: lastUnitPrice ? new Date().toISOString() : undefined,
+      lastPriceSyncAt: !lastUnitPrice
+        ? undefined
+        : lastUnitPrice === editingAsset?.lastUnitPrice
+        ? editingAsset.lastPriceSyncAt
+        : new Date().toISOString(),
       useSpotMetalPrice:
         selectedType === "physical_gold_silver" ? useSpotMetalPrice : undefined,
     };
@@ -667,12 +715,7 @@ function AssetWizardInner() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPriceSymbol("");
-                      setPriceProvider(undefined);
-                      setLastUnitPrice(undefined);
-                      setTicker("");
-                    }}
+                    onClick={clearPriceLink}
                     className="font-semibold text-[var(--danger)] hover:underline cursor-pointer shrink-0"
                   >
                     Unlink
@@ -772,7 +815,11 @@ function AssetWizardInner() {
               <Select
                 id="asset-currency"
                 value={currency}
-                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                onChange={(e) => {
+                  const next = e.target.value as CurrencyCode;
+                  setCurrency(next);
+                  applyLiveValue(lastUnitPrice, priceCurrency, Number(quantity) || 0, next);
+                }}
               >
                 {CURRENCIES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -793,7 +840,10 @@ function AssetWizardInner() {
                     <button
                       key={m}
                       type="button"
-                      onClick={() => setMetalType(m)}
+                      onClick={() => {
+                        setMetalType(m);
+                        if (useSpotMetalPrice) void handleToggleSpotMetal(true, m, purity);
+                      }}
                       className={cn(
                         "h-9 rounded-lg border text-sm font-medium capitalize cursor-pointer",
                         metalType === m
@@ -813,7 +863,10 @@ function AssetWizardInner() {
                     <button
                       key={p}
                       type="button"
-                      onClick={() => setPurity(p)}
+                      onClick={() => {
+                        setPurity(p);
+                        if (useSpotMetalPrice) void handleToggleSpotMetal(true, metalType, p);
+                      }}
                       className={cn(
                         "h-9 rounded-lg border text-sm font-medium cursor-pointer",
                         purity === p
@@ -868,7 +921,15 @@ function AssetWizardInner() {
                     type="number"
                     step="any"
                     value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
+                    onChange={(e) => {
+                      setQuantity(e.target.value);
+                      applyLiveValue(
+                        lastUnitPrice,
+                        priceCurrency,
+                        Number(e.target.value) || 0,
+                        currency
+                      );
+                    }}
                     placeholder="0"
                     className="tabular-nums"
                   />

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback } from "react";
 import { useStore } from "@/components/providers/store-provider";
-import type { Asset } from "@/lib/types";
+import type { Asset, CurrencyCode } from "@/lib/types";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -31,13 +31,22 @@ export function getSyncableAssets(assets: Asset[]) {
  * Guarded against React Strict Mode double-execution.
  */
 export function useDailyPriceSync() {
-  const { state, hydrated, applyPriceQuotes, updateExchangeRates } = useStore();
-  const lockRef = useRef(false);
+  // Prices are refreshed for every profile, whichever one is being viewed
+  const {
+    allState: state,
+    hydrated,
+    loadError,
+    applyPriceQuotes,
+    updateExchangeRates,
+  } = useStore();
+  const baseCurrency = state.user.baseCurrency;
+  // The base currency being synced, so changing it can start a new sync straight away
+  const lockRef = useRef<CurrencyCode | null>(null);
 
   const runSync = useCallback(
     async (force = false): Promise<{ updated: number; total: number }> => {
-      if (lockRef.current) return { updated: 0, total: 0 };
-      lockRef.current = true;
+      if (lockRef.current === baseCurrency) return { updated: 0, total: 0 };
+      lockRef.current = baseCurrency;
       try {
         const items = getSyncableAssets(state.assets);
         const now = Date.now();
@@ -51,7 +60,7 @@ export function useDailyPriceSync() {
             !state.lastPortfolioPriceSyncAt ||
             now - Date.parse(state.lastPortfolioPriceSyncAt) >= ONE_DAY_MS);
 
-        const base = state.user.baseCurrency;
+        const base = baseCurrency;
         if (fxDue) {
           const quotes = ["INR", "USD", "AED", "EUR", "GBP", "CAD", "SGD"]
             .filter((c) => c !== base)
@@ -63,7 +72,7 @@ export function useDailyPriceSync() {
             if (res.ok) {
               const data = (await res.json()) as { rates?: Record<string, number> };
               if (data.rates && Object.keys(data.rates).length > 0) {
-                updateExchangeRates(data.rates);
+                updateExchangeRates(data.rates, base);
               }
             }
           } catch {
@@ -98,21 +107,21 @@ export function useDailyPriceSync() {
         }
         return { updated: 0, total: items.length };
       } finally {
-        lockRef.current = false;
+        if (lockRef.current === baseCurrency) lockRef.current = null;
       }
     },
     [
       state.assets,
       state.lastFxSyncAt,
       state.lastPortfolioPriceSyncAt,
-      state.user.baseCurrency,
+      baseCurrency,
       applyPriceQuotes,
       updateExchangeRates,
     ]
   );
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || loadError) return;
     const now = Date.now();
     const fxDue =
       !state.lastFxSyncAt || now - Date.parse(state.lastFxSyncAt) >= ONE_DAY_MS;
@@ -125,9 +134,9 @@ export function useDailyPriceSync() {
     if (fxDue || pricesDue) {
       void runSync(false);
     }
-    // Run only once after hydration settles
+    // Run once after loading, and again when the rates no longer fit the base currency
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated]);
+  }, [hydrated, loadError, baseCurrency, !state.lastFxSyncAt]);
 
   return { runSync };
 }

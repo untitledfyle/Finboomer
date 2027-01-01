@@ -1,3 +1,4 @@
+import { normalizeExchangeRates } from "./formatters";
 import { createEmptyState } from "./seed";
 import type { AppState } from "./types";
 
@@ -21,7 +22,8 @@ export function clearLegacyLocalStorage(): void {
 
 export interface FinanceRepository {
   load(userId?: string | null): AppState;
-  save(state: AppState, userId?: string | null): void;
+  /** Returns false if the browser refused to store it. */
+  save(state: AppState, userId?: string | null): boolean;
   clear(userId?: string | null): AppState;
 }
 
@@ -35,10 +37,12 @@ class LocalStorageRepository implements FinanceRepository {
       if (!raw) return createEmptyState();
       const parsed = JSON.parse(raw) as Partial<AppState>;
       const base = createEmptyState();
+      const user = { ...base.user, ...parsed.user };
       return {
         ...base,
         ...parsed,
-        user: { ...base.user, ...parsed.user },
+        user,
+        exchangeRates: normalizeExchangeRates(parsed.exchangeRates, user.baseCurrency),
         financialProfile: { ...base.financialProfile, ...parsed.financialProfile },
         categories:
           parsed.categories && parsed.categories.length > 0
@@ -54,12 +58,13 @@ class LocalStorageRepository implements FinanceRepository {
     }
   }
 
-  save(state: AppState, userId?: string | null): void {
-    if (typeof window === "undefined") return;
+  save(state: AppState, userId?: string | null): boolean {
+    if (typeof window === "undefined") return true;
     try {
       window.localStorage.setItem(scopedKey(userId), JSON.stringify(state));
+      return true;
     } catch {
-      // Ignore quota errors cleanly
+      return false;
     }
   }
 

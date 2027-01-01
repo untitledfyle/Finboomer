@@ -72,43 +72,90 @@ export function getEffectiveAssetValue(asset: Asset): number {
 }
 
 /**
- * Computes the live balance of an account from its opening balance plus all linked
- * transactions (expense, income, transfer), converting each transaction from its
- * native currency into the account's currency using live/fallback FX rates.
+ * Computes live balances for every account in one pass: opening balance plus all linked
+ * transactions, converted into each account's own currency. Credit card balances are
+ * money owed, so spending raises them and paying the card (income or a transfer in) lowers them.
  */
-export function computeAccountBalance(
-  account: Account,
+export function computeAccountBalances(
+  accounts: Account[],
   transactions: Transaction[],
   fxRates?: Record<string, number>
-): number {
-  let balance =
-    account.type === "broker"
-      ? account.uninvestedCash ?? account.openingBalance
-      : account.openingBalance;
+): Record<string, number> {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const balances: Record<string, number> = {};
+  for (const a of accounts) {
+    balances[a.id] =
+      a.type === "broker" ? a.uninvestedCash ?? a.openingBalance : a.openingBalance;
+  }
+
+  const move = (accountId: string | undefined, tx: Transaction, direction: 1 | -1) => {
+    const account = accountId ? byId.get(accountId) : undefined;
+    if (!account) return;
+    const converted = convertCurrency(tx.amount, tx.currency, account.currency, fxRates);
+    const sign = account.type === "credit_card" ? -direction : direction;
+    balances[account.id] = (balances[account.id] ?? 0) + sign * converted;
+  };
 
   for (const tx of transactions) {
-    const converted = convertCurrency(
-      tx.amount,
-      tx.currency,
-      account.currency,
-      fxRates
-    );
-
     if (tx.type === "transfer") {
-      if (tx.fromAccountId === account.id) balance -= converted;
-      if (tx.toAccountId === account.id) balance += converted;
-      continue;
-    }
-
-    if (tx.accountId !== account.id) continue;
-    if (tx.type === "income") {
-      balance += account.type === "credit_card" ? -converted : converted;
-    } else if (tx.type === "expense") {
-      balance += account.type === "credit_card" ? converted : -converted;
+      move(tx.fromAccountId, tx, -1);
+      move(tx.toAccountId, tx, 1);
+    } else {
+      move(tx.accountId, tx, tx.type === "income" ? 1 : -1);
     }
   }
 
-  return Math.round(balance * 100) / 100;
+  for (const id of Object.keys(balances)) {
+    balances[id] = Math.round(balances[id]! * 100) / 100;
+  }
+  return balances;
+}
+
+export interface WealthTotals {
+  assets: number;
+  liabilities: number;
+  netWorth: number;
+  /** Money sitting in bank, cash, wallet and broker accounts. */
+  accountCash: number;
+  /** Includes account balances under "cash". */
+  byClass: Record<string, number>;
+}
+
+/** Totals in base currency. Overdrawn accounts and card debt count as liabilities. */
+export function computeWealthTotals(input: {
+  accounts: Account[];
+  assets: Asset[];
+  liabilities: Liability[];
+  balances: Record<string, number>;
+  baseCurrency: CurrencyCode;
+  fxRates?: Record<string, number>;
+}): WealthTotals {
+  const { accounts, assets, liabilities, balances, baseCurrency, fxRates } = input;
+  const byClass: Record<string, number> = {};
+  let accountCash = 0;
+  let owed = 0;
+
+  for (const a of accounts) {
+    const value = convertCurrency(balances[a.id] ?? 0, a.currency, baseCurrency, fxRates);
+    if (a.type === "credit_card") owed += Math.max(0, value);
+    else if (value >= 0) accountCash += value;
+    else owed -= value;
+  }
+
+  let holdings = 0;
+  for (const a of assets) {
+    const value = convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency, fxRates);
+    holdings += value;
+    byClass[a.category] = (byClass[a.category] ?? 0) + value;
+  }
+  if (accountCash > 0) byClass.cash = (byClass.cash ?? 0) + accountCash;
+
+  for (const l of liabilities) {
+    owed += convertCurrency(l.outstandingAmount, l.currency, baseCurrency, fxRates);
+  }
+
+  const total = holdings + accountCash;
+  return { assets: total, liabilities: owed, netWorth: total - owed, accountCash, byClass };
 }
 
 export function calculateTotalInvested(quantity?: number, unitPrice?: number): number {
@@ -151,7 +198,7 @@ export function calculateFinancialHealth(
   liabilities: Liability[],
   baseCurrency: CurrencyCode,
   accounts: Account[] = [],
-  transactions: Transaction[] = [],
+  balances: Record<string, number> = {},
   fxRates?: Record<string, number>
 ): FinancialHealthSummary {
   const totalLiabilities = liabilities.reduce(
@@ -172,7 +219,7 @@ export function calculateFinancialHealth(
   const liquidFromAccounts = accounts
     .filter((acc) => acc.type !== "credit_card")
     .reduce((sum, acc) => {
-      const bal = computeAccountBalance(acc, transactions, fxRates);
+      const bal = balances[acc.id] ?? 0;
       return sum + convertCurrency(Math.max(0, bal), acc.currency, baseCurrency, fxRates);
     }, 0);
 
@@ -296,5 +343,6 @@ export function calculateEMI(
   const n = years * 12;
   if (n <= 0) return 0;
   if (r === 0) return principal / n;
-  return (principal * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+  // Written with a negative exponent so very long terms can't overflow to NaN
+  return (principal * r) / (1 - Math.pow(1 + r, -n));
 }

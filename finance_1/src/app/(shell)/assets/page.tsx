@@ -106,6 +106,8 @@ export default function AssetsPage() {
           title: `${updated} of ${items.length} prices updated`,
           variant: updated > 0 ? "success" : "warning",
         });
+      } else {
+        throw new Error(`HTTP ${res.status}`);
       }
     } catch {
       toast({
@@ -158,16 +160,23 @@ export default function AssetsPage() {
         return true;
       })
       .sort((a, b) => {
-        const va = convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency);
-        const vb = convertCurrency(getEffectiveAssetValue(b), b.currency, baseCurrency);
+        const va = convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency, state.exchangeRates);
+        const vb = convertCurrency(getEffectiveAssetValue(b), b.currency, baseCurrency, state.exchangeRates);
         return sortAsc ? va - vb : vb - va;
       });
-  }, [state.assets, search, selectedClass, selectedTag, selectedCurrency, sortAsc, baseCurrency]);
+  }, [state.assets, search, selectedClass, selectedTag, selectedCurrency, sortAsc, baseCurrency, state.exchangeRates]);
 
   const totalCurrent = useMemo(
     () =>
       filtered.reduce(
-        (sum, a) => sum + convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency),
+        (sum, a) =>
+          sum +
+          convertCurrency(
+            getEffectiveAssetValue(a),
+            a.currency,
+            baseCurrency,
+            state.exchangeRates
+          ),
         0
       ),
     [filtered, baseCurrency]

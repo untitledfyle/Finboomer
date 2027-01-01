@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -30,21 +30,57 @@ import {
 } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { countOwned } from "@/lib/state-ops";
 import { CURRENCIES } from "@/lib/constants";
-import {
-  MEMBER_COLORS,
-  syncLocalBackupToSupabase,
-  uploadMemberAvatar,
-} from "@/lib/supabase/repository";
+import { MEMBER_COLORS, uploadMemberAvatar } from "@/lib/supabase/repository";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AppState, CurrencyCode } from "@/lib/types";
 import { todayISO } from "@/lib/utils";
 
+/** Saves the name when editing is finished, and never saves an empty one. */
+function MemberNameInput({
+  name,
+  onSave,
+}: {
+  name: string;
+  onSave: (name: string) => void;
+}) {
+  const [value, setValue] = useState(name);
+  useEffect(() => setValue(name), [name]);
+
+  const commit = () => {
+    const next = value.trim();
+    if (next && next !== name) onSave(next);
+    else setValue(name);
+  };
+
+  return (
+    <Input
+      value={value}
+      aria-label="Profile name"
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      className="h-8 w-40 text-xs font-medium"
+    />
+  );
+}
+
+interface Confirmation {
+  title: string;
+  description: string;
+  action: string;
+  onConfirm: () => void;
+}
+
 export default function SettingsPage() {
   const {
     state,
+    allState,
     members,
-    activeProfileId,
+    saveNow,
     addMember,
     updateMember,
     deleteMember,
@@ -59,11 +95,44 @@ export default function SettingsPage() {
   const { toast } = useToast();
 
   const restoreInputRef = useRef<HTMLInputElement>(null);
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [newName, setNewName] = useState("");
   const [newEmoji, setNewEmoji] = useState("");
   const [newColor, setNewColor] = useState(MEMBER_COLORS[0]!);
   const [syncing, setSyncing] = useState(false);
+
+  const defaultMemberId = members.find((m) => m.isDefault)?.id ?? members[0]!.id;
+  const recordCount = members.reduce(
+    (sum, m) => sum + countOwned(allState, m.id, defaultMemberId),
+    0
+  );
+
+  /** Asks first when there is something to lose. */
+  const replaceWorkspace = (what: string, run: () => void) => {
+    if (recordCount === 0) {
+      run();
+      return;
+    }
+    setConfirm({
+      title: `Replace your data with ${what}?`,
+      description: `Your current ${recordCount === 1 ? "record is" : `${recordCount} records are`} removed and replaced. Export a backup first if you may need them.`,
+      action: "Yes, replace",
+      onConfirm: run,
+    });
+  };
+
+  const handleDeleteMember = (id: string, name: string) => {
+    const count = countOwned(allState, id, defaultMemberId);
+    setConfirm({
+      title: `Delete profile "${name}"?`,
+      description:
+        count > 0
+          ? `This also deletes ${count === 1 ? "the record that belongs" : `the ${count} records that belong`} to it, such as accounts, assets and transactions.`
+          : "This profile has no records.",
+      action: "Yes, delete",
+      onConfirm: () => deleteMember(id),
+    });
+  };
 
   const handleAddProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,8 +164,14 @@ export default function SettingsPage() {
           signedAvatarUrl: uploaded.signedUrl,
         });
         toast({ title: "Avatar updated", variant: "success" });
-        return;
+      } else {
+        toast({
+          title: "Could not upload the picture",
+          description: "Check your internet connection and try again.",
+          variant: "danger",
+        });
       }
+      return;
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -110,15 +185,11 @@ export default function SettingsPage() {
 
   const handleCloudSync = async () => {
     setSyncing(true);
-    const target =
-      activeProfileId === "all"
-        ? members.find((m) => m.isDefault)?.id ?? members[0]!.id
-        : activeProfileId;
-    const res = await syncLocalBackupToSupabase(state, target);
+    const res = await saveNow();
     setSyncing(false);
     toast({
-      title: res.ok ? "Synced to Supabase" : "Sync unavailable",
-      description: res.ok ? "Local records migrated to your cloud account." : res.error,
+      title: res.ok ? "Everything is saved to the cloud" : "Could not save",
+      description: res.ok ? undefined : res.error,
       variant: res.ok ? "success" : "warning",
     });
   };
@@ -146,7 +217,12 @@ export default function SettingsPage() {
   };
 
   const handleExportBackup = () => {
-    const json = JSON.stringify(state, null, 2);
+    // Every profile's data, without picture links that expire
+    const backup: AppState = {
+      ...allState,
+      members: allState.members?.map((m) => ({ ...m, signedAvatarUrl: undefined })),
+    };
+    const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -176,7 +252,7 @@ export default function SettingsPage() {
       ) {
         throw new Error("Invalid backup shape");
       }
-      replaceState(parsed as AppState);
+      replaceWorkspace("this backup", () => replaceState(parsed));
     } catch {
       toast({
         title: "Restore failed",
@@ -329,12 +405,9 @@ export default function SettingsPage() {
                     />
                   </label>
                   <div className="min-w-0">
-                    <Input
-                      value={member.name}
-                      onChange={(e) =>
-                        updateMember(member.id, { name: e.target.value })
-                      }
-                      className="h-8 w-40 text-xs font-medium"
+                    <MemberNameInput
+                      name={member.name}
+                      onSave={(name) => updateMember(member.id, { name })}
                     />
                   </div>
                   <div className="hidden sm:flex items-center gap-1">
@@ -380,7 +453,7 @@ export default function SettingsPage() {
                     variant="danger-ghost"
                     size="icon-sm"
                     disabled={members.length <= 1}
-                    onClick={() => deleteMember(member.id)}
+                    onClick={() => handleDeleteMember(member.id, member.name)}
                     aria-label={`Delete ${member.name}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -410,7 +483,7 @@ export default function SettingsPage() {
                 value={newEmoji}
                 onChange={(e) => setNewEmoji(e.target.value)}
                 placeholder="🙂"
-                maxLength={2}
+                maxLength={8}
               />
             </div>
             <div className="flex flex-col gap-1">
@@ -442,8 +515,8 @@ export default function SettingsPage() {
         <CardHeader>
           <CardTitle>Backup &amp; Restore</CardTitle>
           <CardDescription>
-            Export your entire local dataset to JSON, restore from a previous
-            backup, or migrate to Supabase cloud.
+            Export everything in your workspace to a JSON file, or restore it
+            from a previous backup.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
@@ -466,15 +539,17 @@ export default function SettingsPage() {
             <Upload className="h-4 w-4" />
             Restore JSON Backup
           </Button>
-          <Button
-            type="button"
-            variant="soft"
-            onClick={handleCloudSync}
-            disabled={syncing}
-          >
-            <CloudUpload className="h-4 w-4" />
-            {syncing ? "Syncing..." : "Sync Local Data to Supabase"}
-          </Button>
+          {isSupabaseConfigured() && (
+            <Button
+              type="button"
+              variant="soft"
+              onClick={handleCloudSync}
+              disabled={syncing}
+            >
+              <CloudUpload className="h-4 w-4" />
+              {syncing ? "Saving..." : "Save to cloud now"}
+            </Button>
+          )}
         </CardContent>
       </Card>
 
@@ -483,20 +558,33 @@ export default function SettingsPage() {
         <CardHeader>
           <CardTitle>Data Management</CardTitle>
           <CardDescription>
-            Currently storing {state.accounts.length} accounts,{" "}
-            {state.assets.length} assets, and {state.transactions.length}{" "}
-            transactions locally.
+            Currently storing {allState.accounts.length} accounts,{" "}
+            {allState.assets.length} assets, and {allState.transactions.length}{" "}
+            transactions {isSupabaseConfigured() ? "in your cloud account" : "in this browser"}.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="soft" onClick={loadDemoData}>
+          <Button
+            type="button"
+            variant="soft"
+            onClick={() => replaceWorkspace("sample data", loadDemoData)}
+          >
             <Database className="h-4 w-4" />
             Load sample data
           </Button>
           <Button
             type="button"
             variant="danger"
-            onClick={() => setConfirmClearOpen(true)}
+            onClick={() =>
+              setConfirm({
+                title: "Clear all data?",
+                description: `This removes all accounts, assets, transactions, budgets, goals, and import history of every profile${
+                  isSupabaseConfigured() ? ", on this device and in the cloud" : ""
+                }.`,
+                action: "Yes, clear everything",
+                onConfirm: clearAllData,
+              })
+            }
           >
             <Trash2 className="h-4 w-4" />
             Clear all data
@@ -504,19 +592,19 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Confirm Clear Modal */}
+      {/* Confirmation */}
       <Modal
-        open={confirmClearOpen}
-        onClose={() => setConfirmClearOpen(false)}
-        title="Clear all data?"
-        description="This permanently removes all accounts, assets, transactions, budgets, goals, and import history from local storage."
+        open={confirm !== null}
+        onClose={() => setConfirm(null)}
+        title={confirm?.title}
+        description={confirm?.description}
         maxWidth="sm"
       >
         <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="secondary"
-            onClick={() => setConfirmClearOpen(false)}
+            onClick={() => setConfirm(null)}
           >
             Cancel
           </Button>
@@ -524,11 +612,11 @@ export default function SettingsPage() {
             type="button"
             variant="danger"
             onClick={() => {
-              clearAllData();
-              setConfirmClearOpen(false);
+              confirm?.onConfirm();
+              setConfirm(null);
             }}
           >
-            Yes, clear everything
+            {confirm?.action}
           </Button>
         </div>
       </Modal>

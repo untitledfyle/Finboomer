@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyText } from "@/components/ui/money-text";
 import { CategoryBadgeIcon } from "@/components/ui/category-icon";
 import { convertCurrency, formatCurrency } from "@/lib/formatters";
-import { cn, todayISO } from "@/lib/utils";
+import { cn, currentMonthKey, isValidISODate, toLocalISODate, todayISO } from "@/lib/utils";
 
 type PeriodKey = "month" | "last_mo" | "3m" | "ytd" | "custom";
 
@@ -30,20 +30,14 @@ function getRangeForPeriod(
   customEnd: string
 ): { start: string; end: string; prevStart: string; prevEnd: string } {
   const now = new Date();
-  const fmt = (d: Date) => d.toISOString().slice(0, 10);
-
-  if (period === "custom") {
-    return {
-      start: customStart,
-      end: customEnd,
-      prevStart: customStart,
-      prevEnd: customEnd,
-    };
-  }
 
   let startDate: Date;
   let endDate: Date = now;
-  if (period === "last_mo") {
+  if (period === "custom") {
+    startDate = new Date(`${isValidISODate(customStart) ? customStart : todayISO()}T00:00:00`);
+    endDate = new Date(`${isValidISODate(customEnd) ? customEnd : todayISO()}T00:00:00`);
+    if (endDate < startDate) [startDate, endDate] = [endDate, startDate];
+  } else if (period === "last_mo") {
     startDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     endDate = new Date(now.getFullYear(), now.getMonth(), 0);
   } else if (period === "3m") {
@@ -54,30 +48,28 @@ function getRangeForPeriod(
     startDate = new Date(now.getFullYear(), now.getMonth(), 1);
   }
 
-  const spanMs = endDate.getTime() - startDate.getTime();
-  const prevEnd = new Date(startDate.getTime() - 86400000);
-  const prevStart = new Date(prevEnd.getTime() - spanMs);
+  // The same number of days, ending the day before this period starts
+  const endDay = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  const days = Math.round((endDay.getTime() - startDate.getTime()) / 86400000) + 1;
+  const dayBefore = (n: number) =>
+    new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - n);
 
   return {
-    start: fmt(startDate),
-    end: fmt(endDate),
-    prevStart: fmt(prevStart),
-    prevEnd: fmt(prevEnd),
+    start: toLocalISODate(startDate),
+    end: toLocalISODate(endDate),
+    prevStart: toLocalISODate(dayBefore(Math.max(1, days))),
+    prevEnd: toLocalISODate(dayBefore(1)),
   };
 }
 
 export default function MoneyInsightsPage() {
-  const { state } = useStore();
+  const { state, activeProfileId } = useStore();
   const { privacyMode } = usePrivacy();
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
 
   const [period, setPeriod] = useState<PeriodKey>("month");
-  const [customStart, setCustomStart] = useState(
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1)
-      .toISOString()
-      .slice(0, 10)
-  );
+  const [customStart, setCustomStart] = useState(`${currentMonthKey()}-01`);
   const [customEnd, setCustomEnd] = useState(todayISO());
   const [lifetimeOpen, setLifetimeOpen] = useState(false);
 
@@ -100,10 +92,13 @@ export default function MoneyInsightsPage() {
 
       for (const tx of state.transactions) {
         if (tx.date < s || tx.date > e) continue;
+        // Money moved between two profiles isn't household income or spending
+        if (activeProfileId === "all" && tx.isInternalTransfer) continue;
         const cat = tx.categoryId ? catMap.get(tx.categoryId) : undefined;
         const amt = convertCurrency(tx.amount, tx.currency, baseCurrency, fxRates);
 
-        if (cat?.id === "cat_investment") {
+        // Signed-in users' default categories have a prefix in front of the id
+        if (cat?.id.endsWith("cat_investment")) {
           invested += amt;
         }
         // Strictly honor excludedFromTotals
@@ -113,9 +108,8 @@ export default function MoneyInsightsPage() {
           income += amt;
         } else if (tx.type === "expense") {
           expense += amt;
-          if (tx.categoryId) {
-            byCategory[tx.categoryId] = (byCategory[tx.categoryId] ?? 0) + amt;
-          }
+          const key = cat ? cat.id : "";
+          byCategory[key] = (byCategory[key] ?? 0) + amt;
         }
       }
       return { income, expense, invested, byCategory };
@@ -151,7 +145,7 @@ export default function MoneyInsightsPage() {
       categoryRows,
       lifetime: { ...lifetime, saved: lifetimeSaved, savingsRate: lifetimeSavingsRate },
     };
-  }, [state.transactions, range, catMap, baseCurrency, fxRates]);
+  }, [state.transactions, activeProfileId, range, catMap, baseCurrency, fxRates]);
 
   return (
     <div className="space-y-5">

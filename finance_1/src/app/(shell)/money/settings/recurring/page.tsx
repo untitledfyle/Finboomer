@@ -16,16 +16,16 @@ import { CategoryBadgeIcon } from "@/components/ui/category-icon";
 import { CURRENCIES } from "@/lib/constants";
 import { formatDate } from "@/lib/formatters";
 import type { CurrencyCode, RecurringPayment } from "@/lib/types";
-import { todayISO } from "@/lib/utils";
+import { addMonthsISO, isValidISODate, toLocalISODate, todayISO } from "@/lib/utils";
 
 function advanceDate(dateStr: string, freq: RecurringPayment["frequency"]): string {
-  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return todayISO();
-  if (freq === "weekly") d.setDate(d.getDate() + 7);
-  else if (freq === "quarterly") d.setMonth(d.getMonth() + 3);
-  else if (freq === "yearly") d.setFullYear(d.getFullYear() + 1);
-  else d.setMonth(d.getMonth() + 1);
-  return d.toISOString().slice(0, 10);
+  if (freq === "weekly") {
+    const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return todayISO();
+    d.setDate(d.getDate() + 7);
+    return toLocalISODate(d);
+  }
+  return addMonthsISO(dateStr, freq === "quarterly" ? 3 : freq === "yearly" ? 12 : 1);
 }
 
 export default function RecurringPaymentsPage() {
@@ -51,9 +51,29 @@ export default function RecurringPaymentsPage() {
 
   const catMap = new Map(state.categories.map((c) => [c.id, c]));
 
+  const openNew = () => {
+    setName("");
+    setType("expense");
+    setAmount("");
+    setCurrency(state.user.baseCurrency);
+    setCategoryId("");
+    setAccountId("");
+    setFrequency("monthly");
+    setNextDueDate(todayISO());
+    setModalOpen(true);
+  };
+
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !Number(amount)) return;
+    if (!name.trim()) return;
+    if (!(Number(amount) > 0)) {
+      toast({ title: "Enter an amount greater than 0", variant: "danger" });
+      return;
+    }
+    if (!isValidISODate(nextDueDate)) {
+      toast({ title: "Enter a valid due date", variant: "danger" });
+      return;
+    }
     addRecurring({
       name: name.trim(),
       type,
@@ -66,8 +86,6 @@ export default function RecurringPaymentsPage() {
       active: true,
     });
     setModalOpen(false);
-    setName("");
-    setAmount("");
     toast({ title: "Recurring template saved", variant: "success" });
   };
 
@@ -79,6 +97,7 @@ export default function RecurringPaymentsPage() {
       date: todayISO(),
       categoryId: rec.categoryId,
       accountId: rec.accountId,
+      profileId: rec.profileId,
       description: rec.name,
       tags: ["recurring"],
     });
@@ -99,7 +118,7 @@ export default function RecurringPaymentsPage() {
           </Link>
           <h1 className="text-2xl font-bold tracking-tight">Recurring Payments</h1>
         </div>
-        <Button onClick={() => setModalOpen(true)}>
+        <Button onClick={openNew}>
           <Plus className="h-4 w-4" />
           New template
         </Button>
@@ -188,20 +207,27 @@ export default function RecurringPaymentsPage() {
       >
         <form onSubmit={handleAdd} className="space-y-4">
           <div className="space-y-1.5">
-            <Label>Name *</Label>
-            <Input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Apartment Rent" />
+            <Label htmlFor="rec-name">Name *</Label>
+            <Input id="rec-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Apartment Rent" />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label>Type</Label>
-              <Select value={type} onChange={(e) => setType(e.target.value as "expense" | "income")}>
+              <Label htmlFor="rec-type">Type</Label>
+              <Select
+                id="rec-type"
+                value={type}
+                onChange={(e) => {
+                  setType(e.target.value as "expense" | "income");
+                  setCategoryId("");
+                }}
+              >
                 <option value="expense">Expense</option>
                 <option value="income">Income</option>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Amount *</Label>
-              <Input type="number" required value={amount} onChange={(e) => setAmount(e.target.value)} className="tabular-nums" />
+              <Label htmlFor="rec-amount">Amount *</Label>
+              <Input id="rec-amount" type="number" step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} className="tabular-nums" />
             </div>
             <div className="space-y-1.5">
               <Label>Currency</Label>
@@ -224,7 +250,14 @@ export default function RecurringPaymentsPage() {
             </div>
             <div className="space-y-1.5">
               <Label>Account</Label>
-              <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              <Select
+                value={accountId}
+                onChange={(e) => {
+                  setAccountId(e.target.value);
+                  const acc = state.accounts.find((a) => a.id === e.target.value);
+                  if (acc) setCurrency(acc.currency);
+                }}
+              >
                 <option value="">None</option>
                 {state.accounts.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>

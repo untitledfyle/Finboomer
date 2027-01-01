@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
@@ -12,6 +12,11 @@ export default function LoginPage() {
   const router = useRouter();
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
+  const [callbackFailed, setCallbackFailed] = useState(false);
+
+  useEffect(() => {
+    setCallbackFailed(new URLSearchParams(window.location.search).has("error"));
+  }, []);
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -64,6 +69,15 @@ export default function LoginPage() {
             Know your true wealth at a glance
           </p>
         </div>
+
+        {callbackFailed && (
+          <p
+            role="alert"
+            className="mb-4 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-center text-sm text-[var(--danger)]"
+          >
+            Sign-in didn&apos;t complete. Please try again.
+          </p>
+        )}
 
         <button
           type="button"

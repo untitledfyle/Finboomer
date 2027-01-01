@@ -25,15 +25,24 @@ import { getEffectiveAssetValue } from "@/lib/calculations";
 import { convertCurrency, formatDate } from "@/lib/formatters";
 import { downloadCSV } from "@/lib/csv-export";
 import type { CurrencyCode, Goal, GoalTemplate } from "@/lib/types";
+import { addMonthsISO, isValidISODate, todayISO } from "@/lib/utils";
 
 function defaultDateYearsAhead(years: number): string {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() + years);
-  return d.toISOString().slice(0, 10);
+  return addMonthsISO(todayISO(), years * 12);
+}
+
+/** The templates are in rupees. Other currencies get a rounded equivalent. */
+function templateAmount(
+  amountINR: number,
+  currency: CurrencyCode,
+  fxRates: Record<string, number>
+): string {
+  if (currency === "INR") return String(amountINR);
+  return String(Number(convertCurrency(amountINR, "INR", currency, fxRates).toPrecision(2)));
 }
 
 export default function GoalsPage() {
-  const { state, addGoal, updateGoal, deleteGoal } = useStore();
+  const { state, allState, accountBalances, addGoal, updateGoal, deleteGoal } = useStore();
   const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
@@ -50,18 +59,20 @@ export default function GoalsPage() {
   const [inflationRate, setInflationRate] = useState("6");
   const [targetDate, setTargetDate] = useState(defaultDateYearsAhead(10));
   const [trackedAssetIds, setTrackedAssetIds] = useState<string[]>([]);
+  const [trackedAccountIds, setTrackedAccountIds] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
 
   const openNew = () => {
     setEditing(null);
     setTemplate("retirement_corpus");
     setName("Retirement Corpus");
-    setTargetAmount("50000000");
+    setTargetAmount(templateAmount(50_000_000, baseCurrency, fxRates));
     setCurrency(baseCurrency);
     setInflationAdjusted(false);
     setInflationRate("6");
     setTargetDate(defaultDateYearsAhead(10));
     setTrackedAssetIds([]);
+    setTrackedAccountIds([]);
     setNotes("");
     setShowMore(false);
     setModalOpen(true);
@@ -77,8 +88,9 @@ export default function GoalsPage() {
     setInflationRate(String(g.inflationRate ?? 6));
     setTargetDate(g.targetDate);
     setTrackedAssetIds(g.trackedAssetIds);
+    setTrackedAccountIds(g.trackedAccountIds ?? []);
     setNotes(g.notes ?? "");
-    setShowMore(Boolean(g.trackedAssetIds.length || g.notes));
+    setShowMore(Boolean(g.trackedAssetIds.length || g.trackedAccountIds?.length || g.notes));
     setModalOpen(true);
   };
 
@@ -87,14 +99,22 @@ export default function GoalsPage() {
     const preset = GOAL_TEMPLATES.find((p) => p.template === t);
     if (preset && t !== "custom") {
       setName(preset.label);
-      setTargetAmount(String(preset.defaultAmount));
+      setTargetAmount(templateAmount(preset.defaultAmount, currency, fxRates));
       setTargetDate(defaultDateYearsAhead(preset.yearsAhead));
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !targetDate) return;
+    if (!name.trim()) return;
+    if (!(Number(targetAmount) > 0)) {
+      toast({ title: "Enter a target amount greater than 0", variant: "danger" });
+      return;
+    }
+    if (!isValidISODate(targetDate)) {
+      toast({ title: "Enter a valid target date", variant: "danger" });
+      return;
+    }
     const payload: Omit<Goal, "id" | "createdAt"> = {
       template,
       name: name.trim(),
@@ -104,6 +124,7 @@ export default function GoalsPage() {
       inflationRate: inflationAdjusted ? Number(inflationRate) || 6 : undefined,
       targetDate,
       trackedAssetIds,
+      trackedAccountIds,
       notes: notes.trim() || undefined,
     };
     if (editing) {
@@ -117,8 +138,16 @@ export default function GoalsPage() {
   };
 
   const goalStats = useMemo(() => {
-    const assetMap = new Map(state.assets.map((a) => [a.id, a]));
+    // A goal can track another profile's savings
+    const assetMap = new Map(allState.assets.map((a) => [a.id, a]));
+    const accountMap = new Map(allState.accounts.map((a) => [a.id, a]));
     return state.goals.map((g) => {
+      const fromAccounts = (g.trackedAccountIds ?? []).reduce((sum, id) => {
+        const acc = accountMap.get(id);
+        if (!acc || acc.type === "credit_card") return sum;
+        const balance = Math.max(0, accountBalances[id] ?? 0);
+        return sum + convertCurrency(balance, acc.currency, g.currency, fxRates);
+      }, 0);
       const saved = g.trackedAssetIds.reduce((sum, id) => {
         const asset = assetMap.get(id);
         if (!asset) return sum;
@@ -131,7 +160,7 @@ export default function GoalsPage() {
             fxRates
           )
         );
-      }, g.manualSavedAmount ?? 0);
+      }, (g.manualSavedAmount ?? 0) + fromAccounts);
 
       const now = new Date();
       const target = new Date(`${g.targetDate.slice(0, 10)}T00:00:00`);
@@ -151,7 +180,9 @@ export default function GoalsPage() {
 
       return { goal: g, saved, effectiveTarget, monthsLeft, monthlyNeeded, pct };
     });
-  }, [state.goals, state.assets, fxRates]);
+  }, [state.goals, allState.assets, allState.accounts, accountBalances, fxRates]);
+
+  const trackableAccounts = state.accounts.filter((a) => a.type !== "credit_card");
 
   const handleExport = () => {
     downloadCSV(
@@ -411,6 +442,36 @@ export default function GoalsPage() {
                             {a.name}
                           </span>
                           <MoneyText amount={getEffectiveAssetValue(a)} currency={a.currency} compact />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {trackableAccounts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <Label>Track progress from accounts</Label>
+                    <div className="max-h-36 overflow-y-auto space-y-1 rounded-lg border border-[var(--border)] p-2">
+                      {trackableAccounts.map((a) => (
+                        <label
+                          key={a.id}
+                          className="flex items-center justify-between gap-2 text-xs px-2 py-1 rounded hover:bg-[var(--surface-hover)] cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={trackedAccountIds.includes(a.id)}
+                              onChange={(e) =>
+                                setTrackedAccountIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, a.id]
+                                    : prev.filter((id) => id !== a.id)
+                                )
+                              }
+                              className="accent-[var(--primary)]"
+                            />
+                            {a.name}
+                          </span>
+                          <MoneyText amount={accountBalances[a.id] ?? 0} currency={a.currency} compact />
                         </label>
                       ))}
                     </div>

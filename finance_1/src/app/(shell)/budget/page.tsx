@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -24,14 +24,31 @@ import { convertCurrency, formatMonthLabel, shiftMonth } from "@/lib/formatters"
 import { cn, currentMonthKey } from "@/lib/utils";
 
 export default function BudgetPage() {
-  const { state, saveMonthBudget, clearMonthBudget, addCategory } = useStore();
+  const {
+    state,
+    allState,
+    members,
+    activeProfileId,
+    writeProfileId,
+    saveMonthBudget,
+    clearMonthBudget,
+    addCategory,
+  } = useStore();
   const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
 
   const [monthYear, setMonthYear] = useState<string>(currentMonthKey());
+  // Each profile has its own budget. With "All" selected this is the default profile's, the
+  // same one that gets edited, rather than every profile's rows mixed together.
+  const defaultMemberId = members.find((m) => m.isDefault)?.id ?? members[0]!.id;
+  const budgets = useMemo(
+    () =>
+      allState.budgets.filter((b) => (b.profileId ?? defaultMemberId) === writeProfileId),
+    [allState.budgets, defaultMemberId, writeProfileId]
+  );
   const savedForMonth = useMemo(
-    () => state.budgets.filter((b) => b.monthYear === monthYear),
-    [state.budgets, monthYear]
+    () => budgets.filter((b) => b.monthYear === monthYear),
+    [budgets, monthYear]
   );
 
   const [editMode, setEditMode] = useState<boolean>(savedForMonth.length === 0);
@@ -40,14 +57,16 @@ export default function BudgetPage() {
   const [newCatModal, setNewCatModal] = useState(false);
   const [newCatName, setNewCatName] = useState("");
 
-  useEffect(() => {
+  const resetDraft = useCallback(() => {
     const map: Record<string, string> = {};
     for (const item of savedForMonth) {
       map[item.categoryId] = String(item.plannedAmount);
     }
     setDraft(map);
     setEditMode(savedForMonth.length === 0);
-  }, [monthYear, savedForMonth]);
+  }, [savedForMonth]);
+
+  useEffect(() => resetDraft(), [monthYear, resetDraft]);
 
   const expenseCategories = useMemo(
     () => state.categories.filter((c) => c.type === "expense"),
@@ -65,11 +84,12 @@ export default function BudgetPage() {
       if (tx.type !== "expense" || !tx.date.startsWith(monthYear) || !tx.categoryId) {
         continue;
       }
-      const amt = convertCurrency(tx.amount, tx.currency, baseCurrency);
+      if (activeProfileId === "all" && tx.isInternalTransfer) continue;
+      const amt = convertCurrency(tx.amount, tx.currency, baseCurrency, state.exchangeRates);
       map[tx.categoryId] = (map[tx.categoryId] ?? 0) + amt;
     }
     return map;
-  }, [state.transactions, monthYear, baseCurrency]);
+  }, [state.transactions, state.exchangeRates, activeProfileId, monthYear, baseCurrency]);
 
   const selectedCatIds = Object.keys(draft);
   const remainingCategories = expenseCategories.filter(
@@ -103,10 +123,11 @@ export default function BudgetPage() {
       if (tx.type !== "expense" || !tx.categoryId) continue;
       const m = tx.date.slice(0, 7);
       if (!past3.includes(m)) continue;
+      if (activeProfileId === "all" && tx.isInternalTransfer) continue;
       txCount++;
       totals[tx.categoryId] =
         (totals[tx.categoryId] ?? 0) +
-        convertCurrency(tx.amount, tx.currency, baseCurrency);
+        convertCurrency(tx.amount, tx.currency, baseCurrency, state.exchangeRates);
     }
     if (txCount === 0) {
       toast({
@@ -127,7 +148,7 @@ export default function BudgetPage() {
 
   const handleCopyLastMonth = () => {
     const prevMonth = shiftMonth(monthYear, -1);
-    const prevItems = state.budgets.filter((b) => b.monthYear === prevMonth);
+    const prevItems = budgets.filter((b) => b.monthYear === prevMonth);
     if (prevItems.length === 0) {
       toast({
         title: `No budget found for ${formatMonthLabel(prevMonth)}`,
@@ -151,7 +172,11 @@ export default function BudgetPage() {
       }))
       .filter((i) => i.plannedAmount > 0);
     if (items.length === 0) {
-      clearMonthBudget(monthYear);
+      if (savedForMonth.length > 0) {
+        clearMonthBudget(monthYear);
+      } else {
+        toast({ title: "Enter an amount for at least one category", variant: "danger" });
+      }
       return;
     }
     saveMonthBudget(monthYear, items);
@@ -167,7 +192,7 @@ export default function BudgetPage() {
       color: "#1e6f43",
       excludedFromTotals: false,
     });
-    setDraft((prev) => ({ ...prev, [created.id]: "0" }));
+    setDraft((prev) => ({ ...prev, [created.id]: prev[created.id] ?? "" }));
     setNewCatName("");
     setNewCatModal(false);
   };
@@ -355,7 +380,7 @@ export default function BudgetPage() {
 
             <div className="flex items-center gap-2">
               {savedForMonth.length > 0 && (
-                <Button variant="secondary" onClick={() => setEditMode(false)}>
+                <Button variant="secondary" onClick={resetDraft}>
                   Cancel
                 </Button>
               )}

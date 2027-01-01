@@ -170,7 +170,7 @@ export default function CalculatorsPage() {
     const n = Math.max(1, Math.round(emiYears * 12));
     const r = Math.max(0, emiRate) / 100 / 12;
     const emi =
-      r === 0 ? p / n : (p * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+      r === 0 ? p / n : (p * r) / (1 - Math.pow(1 + r, -n));
     const totalPayable = emi * n;
     return { emi, totalInterest: totalPayable - p, totalPayable };
   }, [emiPrincipal, emiRate, emiYears]);

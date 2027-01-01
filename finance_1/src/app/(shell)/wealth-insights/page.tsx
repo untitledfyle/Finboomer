@@ -35,7 +35,8 @@ import { ASSET_CLASSES, ASSET_PRODUCT_MAP } from "@/lib/constants";
 import { getEffectiveAssetValue } from "@/lib/calculations";
 import { convertCurrency, formatCurrency, formatDate } from "@/lib/formatters";
 import { downloadCSV } from "@/lib/csv-export";
-import { cn, todayISO } from "@/lib/utils";
+import { useToast } from "@/components/providers/toast-provider";
+import { cn, isValidISODate, todayISO } from "@/lib/utils";
 
 function WealthInsightsInner() {
   const searchParams = useSearchParams();
@@ -44,6 +45,7 @@ function WealthInsightsInner() {
 
   const { state, takeSnapshot, addPastSnapshot, deleteSnapshot } = useStore();
   const { privacyMode } = usePrivacy();
+  const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
   const fxRates = state.exchangeRates;
 
@@ -97,6 +99,10 @@ function WealthInsightsInner() {
 
   const handleAddPast = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isValidISODate(pastDate) || pastDate > todayISO()) {
+      toast({ title: "Enter a valid date that isn't in the future", variant: "danger" });
+      return;
+    }
     const assetsNum = Number(pastAssets) || 0;
     const liabNum = Number(pastLiab) || 0;
     const nwNum = pastNW !== "" ? Number(pastNW) : assetsNum - liabNum;

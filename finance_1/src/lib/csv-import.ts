@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 import { CURRENCY_MAP } from "./constants";
 import { matchCategorisationRule } from "./rules";
-import { todayISO } from "./utils";
+import { isValidISODate, toLocalISODate, todayISO } from "./utils";
 import type {
   Account,
   Asset,
@@ -131,7 +131,12 @@ function pickCol(headers: string[], aliases: string[]): string | undefined {
   }
   for (const alias of aliases) {
     const target = normKey(alias);
-    const partial = normHeaders.find((h) => h.key.includes(target));
+    // Short names must be a whole word: "cr" is inside "description" and "to" inside "total"
+    const partial = normHeaders.find((h) =>
+      target.length >= 4
+        ? h.key.includes(target)
+        : h.raw.toLowerCase().split(/[^a-z0-9]+/).includes(target)
+    );
     if (partial) return partial.raw;
   }
   return undefined;
@@ -141,12 +146,15 @@ function parseNum(raw?: string): number {
   if (!raw) return 0;
   let cleaned = String(raw).trim();
   if (!cleaned || cleaned === "-" || cleaned === "--") return 0;
-  const isParenNeg = cleaned.startsWith("(") && cleaned.endsWith(")");
-  cleaned = cleaned.replace(/[₹$,€£\s()]/g, "").replace(/^(INR|AED|USD|EUR|GBP|CAD|SGD)/i, "");
-  cleaned = cleaned.replace(/,/g, "");
+  // "500.00 Dr" and "(500.00)" both mean money out
+  const isNeg = (cleaned.startsWith("(") && cleaned.endsWith(")")) || /\bdr\.?$/i.test(cleaned);
+  cleaned = cleaned
+    .replace(/\s*\b(dr|cr)\.?$/i, "")
+    .replace(/[₹$,€£\s()]/g, "")
+    .replace(/^([+-]?)(INR|AED|USD|EUR|GBP|CAD|SGD|Rs\.?)/i, "$1");
   const num = Number(cleaned);
   if (!Number.isFinite(num)) return 0;
-  return isParenNeg ? -Math.abs(num) : num;
+  return isNeg ? -Math.abs(num) : num;
 }
 
 function parseCurrency(raw: string | undefined, fallback: CurrencyCode): CurrencyCode {
@@ -155,29 +163,48 @@ function parseCurrency(raw: string | undefined, fallback: CurrencyCode): Currenc
   return code in CURRENCY_MAP ? code : fallback;
 }
 
-function parseDateISO(raw?: string): string {
-  if (!raw) return "";
-  const s = raw.trim().split(" ")[0] ?? "";
+const NUMERIC_DATE = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4}|\d{2})(?!\d)/;
+
+/**
+ * True when the file writes the month first (01/25/2026). Most dates are ambiguous on their
+ * own, so this looks at the whole column: one day above 12 settles the order for all rows.
+ */
+function usesMonthFirst(values: Array<string | undefined>): boolean {
+  let monthFirst = false;
+  for (const v of values) {
+    const m = NUMERIC_DATE.exec(v?.trim() ?? "");
+    if (!m) continue;
+    if (Number(m[1]) > 12) return false;
+    if (Number(m[2]) > 12) monthFirst = true;
+  }
+  return monthFirst;
+}
+
+/** Returns YYYY-MM-DD, or "" when the text isn't a real date. */
+export function parseDateISO(raw?: string, monthFirst = false): string {
+  const s = raw?.trim() ?? "";
   if (!s) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  const slash = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-  if (slash) {
-    const [, p1, p2, p3] = slash;
-    const year = p3!.length === 2 ? `20${p3}` : p3!;
-    const a = Number(p1);
-    const b = Number(p2);
-    // Default DD/MM/YYYY for Indian/global statements unless p2 > 12
-    const day = b > 12 ? b : a;
-    const month = b > 12 ? a : b;
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
+  const build = (y: string, m: string, d: string) => {
+    const iso = `${y.length === 2 ? `20${y}` : y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+    return isValidISODate(iso) ? iso : "";
+  };
+
+  const ymd = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})(?!\d)/.exec(s) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (ymd) return build(ymd[1]!, ymd[2]!, ymd[3]!);
+
+  const numeric = NUMERIC_DATE.exec(s);
+  if (numeric) {
+    const [, a, b, y] = numeric;
+    return monthFirst || Number(b) > 12 ? build(y!, a!, b!) : build(y!, b!, a!);
   }
-  const parsed = Date.parse(s);
-  if (!Number.isNaN(parsed)) {
-    return new Date(parsed).toISOString().slice(0, 10);
-  }
-  return "";
+
+  // Written-out months: "12 Jan 2026", "12-Jan-26", "Jan 12, 2026"
+  const shortYear = /^(\d{1,2})[\s\-/]([a-z]{3,9})[\s\-/,]+(\d{2})(?!\d)/i.exec(s);
+  const parsed = new Date(
+    shortYear ? `${shortYear[1]} ${shortYear[2]} 20${shortYear[3]}` : s.replace(/-/g, " ")
+  );
+  const iso = Number.isNaN(parsed.getTime()) ? "" : toLocalISODate(parsed);
+  return isValidISODate(iso) ? iso : "";
 }
 
 function inferProductType(category: AssetClass): AssetProductType {
@@ -254,6 +281,7 @@ export function mapAssetRows(
 
   const items: DraftAsset[] = [];
   let skipped = 0;
+  const monthFirst = dateCol ? usesMonthFirst(workingRows.map((r) => r[dateCol])) : false;
 
   for (const row of workingRows) {
     const rawName = (nameCol ? row[nameCol] : "")?.trim() || (tickerCol ? row[tickerCol] : "")?.trim() || "";
@@ -265,9 +293,10 @@ export function mapAssetRows(
 
     const qty = qtyCol ? parseNum(row[qtyCol]) : 0;
     const avgCost = avgCol ? parseNum(row[avgCol]) : 0;
-    const ltp = ltpCol ? parseNum(row[ltpCol]) : 0;
+    // With only one price column ("Avg. price") it's the cost, not the market price
+    const ltp = ltpCol && ltpCol !== avgCol ? parseNum(row[ltpCol]) : 0;
     let invested = investedCol ? parseNum(row[investedCol]) : 0;
-    let current = valueCol ? parseNum(row[valueCol]) : 0;
+    let current = valueCol && valueCol !== investedCol ? parseNum(row[valueCol]) : 0;
 
     if (invested === 0 && qty > 0 && avgCost > 0) invested = Math.round(qty * avgCost * 100) / 100;
     if (current === 0 && qty > 0 && ltp > 0) current = Math.round(qty * ltp * 100) / 100;
@@ -281,7 +310,7 @@ export function mapAssetRows(
 
     const category = parseAssetClass(classCol ? row[classCol] : undefined, options.defaultCategory);
     const currency = parseCurrency(curCol ? row[curCol] : undefined, options.defaultCurrency);
-    const boughtOn = dateCol ? parseDateISO(row[dateCol]) || undefined : undefined;
+    const boughtOn = dateCol ? parseDateISO(row[dateCol], monthFirst) || undefined : undefined;
     const notes = (notesCol ? row[notesCol] : "")?.trim() || `Imported from ${options.sourceLabel}`;
 
     items.push({
@@ -291,7 +320,20 @@ export function mapAssetRows(
       productType: inferProductType(category),
       currency,
       quantity: qty > 0 ? qty : undefined,
-      unitPrice: ltp > 0 ? ltp : avgCost > 0 ? avgCost : undefined,
+      // The cost per unit. The market price goes in lastUnitPrice.
+      unitPrice:
+        avgCost > 0
+          ? avgCost
+          : qty > 0 && invested > 0
+          ? Math.round((invested / qty) * 10000) / 10000
+          : undefined,
+      ...(ltp > 0
+        ? {
+            lastUnitPrice: ltp,
+            priceCurrency: currency,
+            lastPriceSyncAt: new Date().toISOString(),
+          }
+        : {}),
       investedAmount: invested,
       currentValue: current,
       boughtOn,
@@ -306,7 +348,7 @@ export function mapAssetRows(
 
 function parseTxType(raw?: string): TransactionType | null {
   if (!raw) return null;
-  const v = raw.trim().toUpperCase();
+  const v = raw.trim().toUpperCase().replace(/\.$/, "");
   if (["IN", "INCOME", "CR", "CREDIT", "DEPOSIT"].includes(v)) return "income";
   if (["OUT", "EXPENSE", "DR", "DEBIT", "WITHDRAWAL"].includes(v)) return "expense";
   if (["TRANSFER", "XFER", "TRF"].includes(v)) return "transfer";
@@ -373,15 +415,20 @@ export function mapTransactionRows(
   };
 
   const items: DraftTransaction[] = [];
+  const monthFirst = dateCol ? usesMonthFirst(workingRows.map((r) => r[dateCol])) : false;
+  let undated = 0;
   let skipped = 0;
   let autoMatchedCount = 0;
 
   for (const row of workingRows) {
     const description = (descCol ? row[descCol] : "")?.trim() || "Imported entry";
-    const date = (dateCol ? parseDateISO(row[dateCol]) : "") || todayISO();
+    const parsedDate = dateCol ? parseDateISO(row[dateCol], monthFirst) : "";
+    const date = parsedDate || todayISO();
 
     let amount = 0;
     let type: TransactionType | null = typeCol ? parseTxType(row[typeCol]) : null;
+    // Banks call any payment to a person a transfer. The sign tells where the money went.
+    if (options.mode === "bank" && type === "transfer") type = null;
 
     const debit = debitCol ? Math.abs(parseNum(row[debitCol])) : 0;
     const credit = creditCol ? Math.abs(parseNum(row[creditCol])) : 0;
@@ -407,8 +454,18 @@ export function mapTransactionRows(
       continue;
     }
 
+    if (dateCol && !parsedDate) undated++;
+
     const resolvedType: TransactionType = type ?? "expense";
-    const currency = parseCurrency(curCol ? row[curCol] : undefined, options.defaultCurrency);
+    // A standard file without a currency uses that of the account the row belongs to
+    const rowAccountId =
+      findAccountId(row[(resolvedType === "transfer" ? fromCol : accCol) ?? ""]) ??
+      options.defaultAccountId;
+    const rowAccount = options.accounts.find((a) => a.id === rowAccountId);
+    const currency = parseCurrency(
+      curCol ? row[curCol] : undefined,
+      options.mode === "standard" && rowAccount ? rowAccount.currency : options.defaultCurrency
+    );
     let categoryId = findCategoryId(catCol ? row[catCol] : undefined, resolvedType);
 
     if (!categoryId && resolvedType !== "transfer") {
@@ -451,6 +508,12 @@ export function mapTransactionRows(
       tags,
       notes,
     });
+  }
+
+  if (undated > 0) {
+    warnings.push(
+      `${undated} ${undated === 1 ? "row has a date" : "rows have dates"} that could not be read, so today's date is used.`
+    );
   }
 
   return { items, skipped, warnings, autoMatchedCount };

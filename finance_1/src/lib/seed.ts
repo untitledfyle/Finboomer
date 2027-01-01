@@ -3,6 +3,7 @@ import {
   DEFAULT_CATEGORIES,
 } from "./constants";
 import type { AppState } from "./types";
+import { addMonthsISO, currentMonthKey, todayISO } from "./utils";
 
 export function createEmptyState(): AppState {
   const iso = new Date().toISOString();
@@ -48,11 +49,21 @@ export function createEmptyState(): AppState {
 }
 
 export function createDemoState(): AppState {
-  const now = new Date();
-  const ym = now.toISOString().slice(0, 7);
-  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevYm = prevMonthDate.toISOString().slice(0, 7);
-  const iso = now.toISOString();
+  const today = todayISO();
+  const ym = currentMonthKey();
+  const monthStart = (offset: number) => addMonthsISO(`${ym}-01`, offset);
+  const prevYm = monthStart(-1).slice(0, 7);
+  const iso = new Date().toISOString();
+  /** A day of this month, but never one that hasn't happened yet. */
+  const thisMonth = (day: string) => {
+    const date = `${ym}-${day}`;
+    return date > today ? today : date;
+  };
+  /** The next time that day of the month comes round. */
+  const nextDue = (day: string) => {
+    const date = `${ym}-${day}`;
+    return date > today ? date : addMonthsISO(date, 1);
+  };
 
   return {
     ...createEmptyState(),
@@ -169,8 +180,8 @@ export function createDemoState(): AppState {
         currency: "INR",
         investedAmount: 400000,
         currentValue: 429000,
-        boughtOn: "2025-12-01",
-        maturityDate: "2027-12-01",
+        boughtOn: monthStart(-12),
+        maturityDate: monthStart(12),
         interestRate: 7.25,
         compounding: "quarterly",
         autoUpdate: true,
@@ -178,21 +189,6 @@ export function createDemoState(): AppState {
         countInMonthly: false,
         geography: "India",
         tags: ["emergency", "safe"],
-        updatedAt: iso,
-        createdAt: iso,
-      },
-      {
-        id: "ast_savings",
-        category: "cash",
-        productType: "savings_account",
-        name: "Emergency Liquid Savings",
-        currency: "INR",
-        investedAmount: 245000,
-        currentValue: 245000,
-        accountId: "acc_hdfc",
-        countInMonthly: false,
-        geography: "India",
-        tags: ["emergency", "liquid"],
         updatedAt: iso,
         createdAt: iso,
       },
@@ -246,12 +242,12 @@ export function createDemoState(): AppState {
       },
     ],
     snapshots: [
-      { id: "snap_1", date: "2026-07-01", totalAssets: 2050000, totalLiabilities: 495000, netWorth: 1555000 },
-      { id: "snap_2", date: "2026-08-01", totalAssets: 2140000, totalLiabilities: 481000, netWorth: 1659000 },
-      { id: "snap_3", date: "2026-09-01", totalAssets: 2215000, totalLiabilities: 467000, netWorth: 1748000 },
-      { id: "snap_4", date: "2026-10-01", totalAssets: 2305000, totalLiabilities: 453000, netWorth: 1852000 },
-      { id: "snap_5", date: "2026-11-01", totalAssets: 2390000, totalLiabilities: 439000, netWorth: 1951000 },
-      { id: "snap_6", date: "2026-12-01", totalAssets: 2460000, totalLiabilities: 425000, netWorth: 2035000 },
+      { id: "snap_1", date: monthStart(-6), totalAssets: 2610000, totalLiabilities: 568000, netWorth: 2042000 },
+      { id: "snap_2", date: monthStart(-5), totalAssets: 2700000, totalLiabilities: 554000, netWorth: 2146000 },
+      { id: "snap_3", date: monthStart(-4), totalAssets: 2780000, totalLiabilities: 540000, netWorth: 2240000 },
+      { id: "snap_4", date: monthStart(-3), totalAssets: 2860000, totalLiabilities: 526000, netWorth: 2334000 },
+      { id: "snap_5", date: monthStart(-2), totalAssets: 2940000, totalLiabilities: 512000, netWorth: 2428000 },
+      { id: "snap_6", date: monthStart(-1), totalAssets: 3010000, totalLiabilities: 499000, netWorth: 2511000 },
     ],
     monthlySipBudget: 60000,
     sipPlanItems: [
@@ -260,15 +256,15 @@ export function createDemoState(): AppState {
       { id: "sip_3", instrument: "GOLDBEES ETF", assetClass: "commodities", targetPct: 20 },
     ],
     transactions: [
-      { id: "tx_1", type: "income", amount: 185000, currency: "INR", date: `${ym}-01`, categoryId: "cat_salary", accountId: "acc_hdfc", description: "Monthly Salary Credit", tags: ["salary"], createdAt: iso },
-      { id: "tx_2", type: "expense", amount: 32000, currency: "INR", date: `${ym}-02`, categoryId: "cat_housing", accountId: "acc_hdfc", description: "Apartment Rent", tags: ["fixed"], createdAt: iso },
-      { id: "tx_3", type: "expense", amount: 16500, currency: "INR", date: `${ym}-05`, categoryId: "cat_emi", accountId: "acc_hdfc", description: "ICICI Car Loan EMI", tags: ["fixed"], createdAt: iso },
-      { id: "tx_4", type: "expense", amount: 8400, currency: "INR", date: `${ym}-06`, categoryId: "cat_groceries", accountId: "acc_hdfc_cc", description: "BigBasket Monthly Order", tags: ["home"], createdAt: iso },
-      { id: "tx_5", type: "expense", amount: 3900, currency: "INR", date: `${ym}-08`, categoryId: "cat_utilities", accountId: "acc_hdfc_cc", description: "Electricity & Broadband", tags: ["bills"], createdAt: iso },
-      { id: "tx_6", type: "expense", amount: 2850, currency: "INR", date: `${ym}-11`, categoryId: "cat_food", accountId: "acc_hdfc_cc", description: "Swiggy & Zomato Dining", tags: ["dining"], createdAt: iso },
-      { id: "tx_7", type: "expense", amount: 799, currency: "INR", date: `${ym}-12`, categoryId: "cat_subscriptions", accountId: "acc_hdfc_cc", description: "Netflix & Spotify", tags: ["recurring"], createdAt: iso },
-      { id: "tx_8", type: "expense", amount: 60000, currency: "INR", date: `${ym}-14`, categoryId: "cat_investment", accountId: "acc_hdfc", description: "Monthly SIP Investments", tags: ["sip"], createdAt: iso },
-      { id: "tx_9", type: "expense", amount: 4200, currency: "INR", date: `${ym}-16`, categoryId: "cat_transport", accountId: "acc_hdfc_cc", description: "Fuel & FASTag", tags: ["commute"], createdAt: iso },
+      { id: "tx_1", type: "income", amount: 185000, currency: "INR", date: thisMonth("01"), categoryId: "cat_salary", accountId: "acc_hdfc", description: "Monthly Salary Credit", tags: ["salary"], createdAt: iso },
+      { id: "tx_2", type: "expense", amount: 32000, currency: "INR", date: thisMonth("02"), categoryId: "cat_housing", accountId: "acc_hdfc", description: "Apartment Rent", tags: ["fixed"], createdAt: iso },
+      { id: "tx_3", type: "expense", amount: 16500, currency: "INR", date: thisMonth("05"), categoryId: "cat_emi", accountId: "acc_hdfc", description: "ICICI Car Loan EMI", tags: ["fixed"], createdAt: iso },
+      { id: "tx_4", type: "expense", amount: 8400, currency: "INR", date: thisMonth("06"), categoryId: "cat_groceries", accountId: "acc_hdfc_cc", description: "BigBasket Monthly Order", tags: ["home"], createdAt: iso },
+      { id: "tx_5", type: "expense", amount: 3900, currency: "INR", date: thisMonth("08"), categoryId: "cat_utilities", accountId: "acc_hdfc_cc", description: "Electricity & Broadband", tags: ["bills"], createdAt: iso },
+      { id: "tx_6", type: "expense", amount: 2850, currency: "INR", date: thisMonth("11"), categoryId: "cat_food", accountId: "acc_hdfc_cc", description: "Swiggy & Zomato Dining", tags: ["dining"], createdAt: iso },
+      { id: "tx_7", type: "expense", amount: 799, currency: "INR", date: thisMonth("12"), categoryId: "cat_subscriptions", accountId: "acc_hdfc_cc", description: "Netflix & Spotify", tags: ["recurring"], createdAt: iso },
+      { id: "tx_8", type: "expense", amount: 60000, currency: "INR", date: thisMonth("14"), categoryId: "cat_investment", accountId: "acc_hdfc", description: "Monthly SIP Investments", tags: ["sip"], createdAt: iso },
+      { id: "tx_9", type: "expense", amount: 4200, currency: "INR", date: thisMonth("16"), categoryId: "cat_transport", accountId: "acc_hdfc_cc", description: "Fuel & FASTag", tags: ["commute"], createdAt: iso },
       { id: "tx_10", type: "income", amount: 185000, currency: "INR", date: `${prevYm}-01`, categoryId: "cat_salary", accountId: "acc_hdfc", description: "Monthly Salary Credit", tags: ["salary"], createdAt: iso },
       { id: "tx_11", type: "expense", amount: 32000, currency: "INR", date: `${prevYm}-02`, categoryId: "cat_housing", accountId: "acc_hdfc", description: "Apartment Rent", tags: ["fixed"], createdAt: iso },
       { id: "tx_12", type: "expense", amount: 9100, currency: "INR", date: `${prevYm}-09`, categoryId: "cat_groceries", accountId: "acc_hdfc_cc", description: "DMart Groceries", tags: ["home"], createdAt: iso },
@@ -285,9 +281,9 @@ export function createDemoState(): AppState {
       { id: "bgt_7", monthYear: ym, categoryId: "cat_emi", plannedAmount: 16500 },
     ],
     recurringPayments: [
-      { id: "rec_1", name: "Apartment Rent", type: "expense", amount: 32000, currency: "INR", categoryId: "cat_housing", accountId: "acc_hdfc", frequency: "monthly", nextDueDate: "2027-01-02", active: true },
-      { id: "rec_2", name: "Monthly Salary", type: "income", amount: 185000, currency: "INR", categoryId: "cat_salary", accountId: "acc_hdfc", frequency: "monthly", nextDueDate: "2027-01-01", active: true },
-      { id: "rec_3", name: "Netflix & Spotify", type: "expense", amount: 799, currency: "INR", categoryId: "cat_subscriptions", accountId: "acc_hdfc_cc", frequency: "monthly", nextDueDate: "2027-01-12", active: true },
+      { id: "rec_1", name: "Apartment Rent", type: "expense", amount: 32000, currency: "INR", categoryId: "cat_housing", accountId: "acc_hdfc", frequency: "monthly", nextDueDate: nextDue("02"), active: true },
+      { id: "rec_2", name: "Monthly Salary", type: "income", amount: 185000, currency: "INR", categoryId: "cat_salary", accountId: "acc_hdfc", frequency: "monthly", nextDueDate: nextDue("01"), active: true },
+      { id: "rec_3", name: "Netflix & Spotify", type: "expense", amount: 799, currency: "INR", categoryId: "cat_subscriptions", accountId: "acc_hdfc_cc", frequency: "monthly", nextDueDate: nextDue("12"), active: true },
     ],
     goals: [
       {
@@ -297,8 +293,9 @@ export function createDemoState(): AppState {
         targetAmount: 900000,
         currency: "INR",
         inflationAdjusted: false,
-        targetDate: "2028-01-01",
-        trackedAssetIds: ["ast_fd", "ast_savings"],
+        targetDate: monthStart(12),
+        trackedAssetIds: ["ast_fd"],
+        trackedAccountIds: ["acc_icici_sav"],
         notes: "Keep in liquid bank vaults & FDs",
         createdAt: iso,
       },
@@ -310,7 +307,7 @@ export function createDemoState(): AppState {
         currency: "INR",
         inflationAdjusted: true,
         inflationRate: 6,
-        targetDate: "2031-06-01",
+        targetDate: monthStart(54),
         trackedAssetIds: ["ast_ppfas", "ast_reliance"],
         createdAt: iso,
       },
@@ -321,7 +318,7 @@ export function createDemoState(): AppState {
         id: "notif_1",
         title: "Sample Indian portfolio loaded",
         message: "Explore Wealth Insights, Allocation, Budget, Health Score, and Daily Price Sync.",
-        date: now.toISOString().slice(0, 10),
+        date: today,
         read: false,
         href: "/dashboard",
       },

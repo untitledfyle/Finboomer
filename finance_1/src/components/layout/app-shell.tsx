@@ -3,10 +3,13 @@
 import React, { useState } from "react";
 import { SidebarContent } from "./sidebar";
 import { Header } from "./header";
+import { Button } from "@/components/ui/button";
+import { useStore } from "@/components/providers/store-provider";
 import { useDailyPriceSync } from "@/features/prices/use-daily-price-sync";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { hydrated, loadError, activeProfileId } = useStore();
   useDailyPriceSync();
 
   return (
@@ -41,7 +44,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1 flex-col min-w-0 lg:pl-[236px]">
         <Header onOpenMobileMenu={() => setMobileOpen(true)} />
         <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          {children}
+          {!hydrated ? (
+            <p role="status" className="py-24 text-center text-sm text-[var(--muted-foreground)]">
+              Loading your data...
+            </p>
+          ) : loadError ? (
+            <div role="alert" className="mx-auto max-w-md space-y-3 py-24 text-center">
+              <h1 className="text-lg font-semibold">Your data could not be loaded</h1>
+              <p className="text-sm text-[var(--muted-foreground)]">
+                Nothing has been changed or deleted. Check your connection and try again.
+              </p>
+              <p className="text-xs text-[var(--subtle-foreground)]">{loadError}</p>
+              <Button onClick={() => window.location.reload()}>Try again</Button>
+            </div>
+          ) : (
+            // A new key per profile, so forms don't keep another profile's values
+            <React.Fragment key={activeProfileId}>{children}</React.Fragment>
+          )}
         </main>
       </div>
     </div>

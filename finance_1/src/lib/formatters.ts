@@ -2,22 +2,42 @@ import { CURRENCY_MAP } from "./constants";
 import type { CurrencyCode } from "./types";
 
 /**
- * Converts between currencies using live cached FX rates (keyed relative to baseCurrency or INR/AED)
- * and falling back cleanly to static reference rates.
+ * Makes a rate table usable for any currency pair. Rates are stored as "units of X per
+ * 1 unit of the base currency"; the base itself is usually left out, so it's added as 1.
+ * If the table was built for another base, it's rebased first.
+ */
+export function normalizeExchangeRates(
+  rates: Record<string, number> | undefined,
+  base: CurrencyCode
+): Record<string, number> {
+  const anchor = rates?.[base];
+  const factor = anchor && anchor > 0 ? anchor : 1;
+  const out: Record<string, number> = {};
+  for (const [code, rate] of Object.entries(rates ?? {})) {
+    if (Number.isFinite(rate) && rate > 0) out[code] = rate / factor;
+  }
+  if (Object.keys(out).length === 0) return {};
+  out[base] = 1;
+  return out;
+}
+
+/**
+ * Converts between currencies using live FX rates that share one common base
+ * (see normalizeExchangeRates), falling back to static reference rates when
+ * either side is missing.
  */
 export function convertCurrency(
   amount: number,
   from: CurrencyCode,
   to: CurrencyCode,
-  ratesRelativeToTo?: Record<string, number>
+  rates?: Record<string, number>
 ): number {
   if (from === to) return amount;
 
-  // If live FX rates keyed relative to `to` are provided (e.g. from /api/prices/fx?base=INR -> { USD: 0.0119 })
-  const liveRateFromTo = ratesRelativeToTo?.[from];
-  if (liveRateFromTo && liveRateFromTo > 0) {
-    // ratesRelativeToTo[from] is "how many units of `from` per 1 unit of `to`"
-    return amount / liveRateFromTo;
+  const liveFrom = rates?.[from];
+  const liveTo = rates?.[to];
+  if (liveFrom && liveTo && liveFrom > 0 && liveTo > 0) {
+    return (amount / liveFrom) * liveTo;
   }
 
   const fromRate = CURRENCY_MAP[from]?.rateToAED ?? 1;

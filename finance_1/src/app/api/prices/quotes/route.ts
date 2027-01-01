@@ -29,7 +29,7 @@ async function fetchYahooQuote(symbol: string): Promise<{ price: number; currenc
   if (!Number.isFinite(price) || price <= 0) {
     throw new Error(`No market price returned for ${symbol}`);
   }
-  const currency =
+  let currency =
     typeof quote?.currency === "string" && quote.currency
       ? quote.currency
       : symbol.endsWith(".NS") || symbol.endsWith(".BO")
@@ -40,6 +40,11 @@ async function fetchYahooQuote(symbol: string): Promise<{ price: number; currenc
     rawTime instanceof Date
       ? rawTime.toISOString()
       : new Date().toISOString();
+  // London prices come in pence
+  if (currency === "GBp" || currency === "GBX") {
+    currency = "GBP";
+    return { price: price / 100, currency, asOf };
+  }
   return { price, currency, asOf };
 }
 
@@ -57,7 +62,10 @@ async function fetchMfQuote(schemeCode: string): Promise<{ price: number; curren
   return {
     price,
     currency: "INR",
-    asOf: row?.date ? `${row.date}` : new Date().toISOString(),
+    // MFapi writes dates as DD-MM-YYYY
+    asOf: row?.date
+      ? row.date.replace(/^(\d{2})-(\d{2})-(\d{4})$/, "$3-$2-$1")
+      : new Date().toISOString(),
   };
 }
 
@@ -155,7 +163,8 @@ export async function POST(req: NextRequest) {
           const quote = await cache.get(key)!;
           return {
             assetId: item.assetId,
-            price: Math.round(quote.price * 100) / 100,
+            // Fund prices have four decimals, and they matter for large holdings
+            price: Math.round(quote.price * 10000) / 10000,
             currency: quote.currency,
             asOf: quote.asOf,
             ok: true,

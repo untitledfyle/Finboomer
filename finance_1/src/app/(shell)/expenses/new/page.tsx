@@ -20,7 +20,7 @@ import { CategoryBadgeIcon } from "@/components/ui/category-icon";
 import { CURRENCIES } from "@/lib/constants";
 import { convertCurrency, formatCurrency } from "@/lib/formatters";
 import type { CurrencyCode } from "@/lib/types";
-import { cn, todayISO } from "@/lib/utils";
+import { cn, isValidISODate, todayISO } from "@/lib/utils";
 
 const NEW_CAT_COLORS = [
   "#1e6f43",
@@ -41,6 +41,7 @@ function ExpenseFormInner() {
   const editId = searchParams.get("edit");
   const {
     state,
+    allState,
     addTransaction,
     addTransactionsBulk,
     updateTransaction,
@@ -49,8 +50,11 @@ function ExpenseFormInner() {
   const { toast } = useToast();
 
   const editingTx = useMemo(
-    () => (editId ? state.transactions.find((t) => t.id === editId) ?? null : null),
-    [editId, state.transactions]
+    () =>
+      editId
+        ? allState.transactions.find((t) => t.id === editId && t.type !== "transfer") ?? null
+        : null,
+    [editId, allState.transactions]
   );
 
   const [type, setType] = useState<"expense" | "income">(
@@ -157,6 +161,10 @@ function ExpenseFormInner() {
       toast({ title: "Enter an amount greater than 0", variant: "danger" });
       return;
     }
+    if (!isValidISODate(date)) {
+      toast({ title: "Enter a valid date", variant: "danger" });
+      return;
+    }
 
     const tags = tagsText
       .split(",")
@@ -199,12 +207,16 @@ function ExpenseFormInner() {
       toast({ title: "Add at least one row with an amount", variant: "danger" });
       return;
     }
+    if (valid.some((r) => !isValidISODate(r.date))) {
+      toast({ title: "Every row needs a valid date", variant: "danger" });
+      return;
+    }
     addTransactionsBulk(
       valid.map((r) => ({
         type,
         amount: Number(r.amount),
         currency,
-        date: r.date || todayISO(),
+        date: r.date,
         accountId: accountId || undefined,
         categoryId: r.categoryId || undefined,
         description: r.description.trim() || (type === "income" ? "Income" : "Expense"),
@@ -214,6 +226,20 @@ function ExpenseFormInner() {
     toast({ title: `Saved ${valid.length} entries`, variant: "success" });
     router.push("/transactions");
   };
+
+  if (editId && !editingTx) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-3 py-16 text-center">
+        <h1 className="text-lg font-semibold">This entry no longer exists</h1>
+        <Link
+          href="/transactions"
+          className="text-sm font-medium text-[var(--primary)] hover:underline"
+        >
+          Back to transactions
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">

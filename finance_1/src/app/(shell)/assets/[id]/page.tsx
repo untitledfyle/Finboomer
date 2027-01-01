@@ -19,22 +19,40 @@ import { Modal } from "@/components/ui/modal";
 import { MoneyText } from "@/components/ui/money-text";
 import { ASSET_PRODUCT_MAP } from "@/lib/constants";
 import { getEffectiveAssetValue } from "@/lib/calculations";
+import type { Asset, AssetTrade } from "@/lib/types";
 import { formatDate, formatPercent } from "@/lib/formatters";
-import { cn, todayISO } from "@/lib/utils";
+import { cn, isValidISODate, todayISO } from "@/lib/utils";
 
-interface LocalTrade {
-  id: string;
-  side: "BUY" | "SELL";
-  date: string;
-  quantity: number;
-  price: number;
-  accountId?: string;
+type TradeRow = Pick<
+  AssetTrade,
+  "id" | "side" | "date" | "quantity" | "price" | "accountId"
+>;
+
+/** What was held before any recorded trade, found by undoing them from the newest. */
+function openingPosition(asset: Asset, trades: AssetTrade[], inUnits: boolean) {
+  let quantity = asset.quantity ?? 0;
+  let invested = asset.investedAmount;
+  const newestFirst = [...trades].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const t of newestFirst) {
+    const amount = t.quantity * t.price;
+    if (t.side === "BUY") {
+      quantity -= t.quantity;
+      invested -= amount;
+    } else if (inUnits) {
+      const avg = quantity > 0 ? invested / quantity : asset.unitPrice ?? t.price;
+      quantity += t.quantity;
+      invested += t.quantity * avg;
+    } else {
+      invested += amount;
+    }
+  }
+  return { quantity, invested };
 }
 
 export default function AssetDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { state, hydrated, updateAsset, deleteAsset } = useStore();
+  const { state, allState, hydrated, recordTrade, deleteAsset } = useStore();
   const { toast } = useToast();
 
   const asset = useMemo(
@@ -48,7 +66,16 @@ export default function AssetDetailPage() {
   const [tradeQty, setTradeQty] = useState("");
   const [tradePrice, setTradePrice] = useState("");
   const [tradeAccountId, setTradeAccountId] = useState("");
-  const [extraTrades, setExtraTrades] = useState<LocalTrade[]>([]);
+
+  const trades = useMemo(
+    () =>
+      (allState.trades ?? [])
+        .filter((t) => t.assetId === params.id)
+        .sort(
+          (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+        ),
+    [allState.trades, params.id]
+  );
 
   if (!hydrated) {
     return (
@@ -85,21 +112,28 @@ export default function AssetDetailPage() {
   const lastPrice =
     asset.lastUnitPrice ?? (qty > 0 ? currentValue / qty : asset.unitPrice ?? 0);
 
-  const baseTrades: LocalTrade[] =
-    asset.investedAmount > 0
+  // Things like a property or a savings balance have a value but no units
+  const inUnits =
+    qty > 0 ||
+    Boolean(asset.unitPrice) ||
+    (asset.investedAmount === 0 && currentValue === 0);
+  const opening = openingPosition(asset, trades, inUnits);
+  const openingInUnits = opening.quantity > 0.000001;
+  const openingRows: TradeRow[] =
+    opening.invested > 0.005 && (openingInUnits || !inUnits)
       ? [
           {
             id: `initial_${asset.id}`,
             side: "BUY",
             date: asset.boughtOn ?? asset.createdAt.slice(0, 10),
-            quantity: qty > 0 ? qty : 1,
-            price: qty > 0 ? avgCost : asset.investedAmount,
+            quantity: openingInUnits ? Number(opening.quantity.toFixed(6)) : 1,
+            price: openingInUnits ? opening.invested / opening.quantity : opening.invested,
             accountId: asset.accountId,
           },
         ]
       : [];
 
-  const allTrades = [...extraTrades, ...baseTrades];
+  const allTrades: TradeRow[] = [...trades, ...openingRows];
 
   const handleRecordTrade = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,34 +144,62 @@ export default function AssetDetailPage() {
       return;
     }
 
+    if (!isValidISODate(tradeDate) || tradeDate > todayISO()) {
+      toast({ title: "Enter a valid date that isn't in the future", variant: "danger" });
+      return;
+    }
+
+    const round = (n: number) => Math.round(n * 100) / 100;
     const delta = q * p;
-    const nextQty = tradeSide === "BUY" ? qty + q : Math.max(0, qty - q);
-    const nextInvested =
-      tradeSide === "BUY"
-        ? asset.investedAmount + delta
-        : Math.max(0, asset.investedAmount - q * avgCost);
-    const nextCurrent =
-      nextQty > 0 ? Math.round(nextQty * p * 100) / 100 : 0;
+    const buying = tradeSide === "BUY";
+    let patch: Partial<Asset>;
 
-    updateAsset(asset.id, {
-      quantity: nextQty || undefined,
-      unitPrice: p,
-      lastUnitPrice: p,
-      investedAmount: Math.round(nextInvested * 100) / 100,
-      currentValue: nextCurrent,
-    });
+    if (inUnits) {
+      if (!buying && q > qty + 0.000001) {
+        toast({
+          title: "You can't sell more than you hold",
+          description: `You hold ${qty} units.`,
+          variant: "danger",
+        });
+        return;
+      }
+      const nextQty = Number((buying ? qty + q : Math.max(0, qty - q)).toFixed(6));
+      const nextInvested =
+        nextQty > 0 ? asset.investedAmount + (buying ? delta : -q * avgCost) : 0;
+      // A live price, or a newer trade, says more about today's value than this one
+      const linked = Boolean(asset.priceSymbol && asset.lastUnitPrice);
+      const isLatest = trades.every((t) => t.date <= tradeDate);
+      const marketPrice = qty > 0 && (linked || !isLatest) ? currentValue / qty : p;
+      patch = {
+        quantity: nextQty || undefined,
+        unitPrice: nextQty > 0 ? nextInvested / nextQty : avgCost || undefined,
+        investedAmount: round(nextInvested),
+        currentValue: round(nextQty * marketPrice),
+        ...(linked ? {} : { lastUnitPrice: marketPrice, priceCurrency: asset.currency }),
+      };
+    } else {
+      if (!buying && delta > currentValue + 0.005) {
+        toast({ title: "That is more than the current value", variant: "danger" });
+        return;
+      }
+      const sign = buying ? 1 : -1;
+      patch = {
+        investedAmount: round(Math.max(0, asset.investedAmount + sign * delta)),
+        currentValue: round(Math.max(0, asset.currentValue + sign * delta)),
+      };
+    }
 
-    setExtraTrades((prev) => [
+    recordTrade(
       {
-        id: crypto.randomUUID(),
+        assetId: asset.id,
         side: tradeSide,
         date: tradeDate,
         quantity: q,
         price: p,
         accountId: tradeAccountId || undefined,
       },
-      ...prev,
-    ]);
+      patch
+    );
 
     setRecordOpen(false);
     setTradeQty("");

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { Suspense, useState, useMemo, useRef, useEffect } from "react";
+import React, { Suspense, useState, useMemo, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Search,
   Download,
@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
+  CloudOff,
   Copy,
   Pencil,
   Trash2,
@@ -42,17 +43,21 @@ import {
 } from "@/lib/formatters";
 import { downloadCSV } from "@/lib/csv-export";
 import type { CurrencyCode, Transaction, TransactionType } from "@/lib/types";
-import { cn, currentMonthKey, todayISO } from "@/lib/utils";
+import { cn, currentMonthKey, isValidISODate, todayISO } from "@/lib/utils";
 
 type FilterType = TransactionType | "all";
 
 function TransactionsInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const {
     state,
+    allState,
+    saveStatus,
     addTransaction,
-    updateAccount,
+    updateTransaction,
     deleteTransaction,
+    deleteTransactions,
   } = useStore();
   const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
@@ -75,12 +80,29 @@ function TransactionsInner() {
   const [trDate, setTrDate] = useState(todayISO());
   const [trDesc, setTrDesc] = useState("");
   const [trNotes, setTrNotes] = useState("");
+  const [editingTransfer, setEditingTransfer] = useState<Transaction | null>(null);
+
+  const openTransfer = useCallback(
+    (tx: Transaction | null) => {
+      setEditingTransfer(tx);
+      setTrAmount(tx ? String(tx.amount) : "");
+      setTrCurrency(tx?.currency ?? baseCurrency);
+      setTrFrom(tx?.fromAccountId ?? "");
+      setTrTo(tx?.toAccountId ?? "");
+      setTrDate(tx?.date ?? todayISO());
+      setTrDesc(tx?.description ?? "");
+      setTrNotes(tx?.notes ?? "");
+      setTransferOpen(true);
+    },
+    [baseCurrency]
+  );
 
   useEffect(() => {
-    if (searchParams.get("action") === "transfer") {
-      setTransferOpen(true);
-    }
-  }, [searchParams]);
+    if (searchParams.get("action") !== "transfer") return;
+    openTransfer(null);
+    // Drop the parameter, so the same menu item works again and a reload doesn't reopen it
+    router.replace("/transactions", { scroll: false });
+  }, [searchParams, openTransfer, router]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -106,9 +128,20 @@ function TransactionsInner() {
     () => new Map(state.categories.map((c) => [c.id, c])),
     [state.categories]
   );
+  // A transfer can involve another profile's account
   const accMap = useMemo(
-    () => new Map(state.accounts.map((a) => [a.id, a])),
-    [state.accounts]
+    () => new Map(allState.accounts.map((a) => [a.id, a])),
+    [allState.accounts]
+  );
+  const transferAccounts = useMemo(
+    () => [
+      ...state.accounts,
+      ...allState.accounts.filter(
+        (a) =>
+          (a.id === trFrom || a.id === trTo) && !state.accounts.some((s) => s.id === a.id)
+      ),
+    ],
+    [state.accounts, allState.accounts, trFrom, trTo]
   );
 
   const filtered = useMemo(() => {
@@ -130,7 +163,9 @@ function TransactionsInner() {
         }
         if (q) {
           const catName = t.categoryId ? catMap.get(t.categoryId)?.name ?? "" : "";
-          const accName = t.accountId ? accMap.get(t.accountId)?.name ?? "" : "";
+          const accName = [t.accountId, t.fromAccountId, t.toAccountId]
+            .map((id) => (id ? accMap.get(id)?.name ?? "" : ""))
+            .join(" ");
           const match =
             t.description.toLowerCase().includes(q) ||
             catName.toLowerCase().includes(q) ||
@@ -147,15 +182,21 @@ function TransactionsInner() {
 
   const totalForFilter = useMemo(() => {
     return filtered.reduce((sum, t) => {
-      const converted = convertCurrency(t.amount, t.currency, baseCurrency);
+      const converted = convertCurrency(
+        t.amount,
+        t.currency,
+        baseCurrency,
+        state.exchangeRates
+      );
       if (t.type === "expense") return sum - converted;
       if (t.type === "income") return sum + converted;
       return sum;
     }, 0);
-  }, [filtered, baseCurrency]);
+  }, [filtered, baseCurrency, state.exchangeRates]);
 
-  const allSelected =
-    filtered.length > 0 && filtered.every((t) => selectedIds.includes(t.id));
+  // Only rows that can be seen, so "Delete selected" never removes hidden entries
+  const visibleSelected = filtered.filter((t) => selectedIds.includes(t.id));
+  const allSelected = filtered.length > 0 && visibleSelected.length === filtered.length;
 
   const toggleAll = () => {
     if (allSelected) setSelectedIds([]);
@@ -169,7 +210,7 @@ function TransactionsInner() {
   };
 
   const handleBulkDelete = () => {
-    for (const id of selectedIds) deleteTransaction(id);
+    deleteTransactions(visibleSelected.map((t) => t.id));
     setSelectedIds([]);
   };
 
@@ -186,8 +227,14 @@ function TransactionsInner() {
       description: tx.description,
       tags: tx.tags,
       notes: tx.notes,
+      isInternalTransfer: tx.isInternalTransfer,
+      profileId: tx.profileId,
     });
-    toast({ title: "Entry duplicated", variant: "success" });
+    toast({
+      title: "Entry duplicated",
+      description: "The copy is dated today.",
+      variant: "success",
+    });
   };
 
   const handleTransferSubmit = (e: React.FormEvent) => {
@@ -201,8 +248,12 @@ function TransactionsInner() {
       toast({ title: "Select two different accounts", variant: "danger" });
       return;
     }
-    addTransaction({
-      type: "transfer",
+    if (!isValidISODate(trDate)) {
+      toast({ title: "Enter a valid date", variant: "danger" });
+      return;
+    }
+    const payload = {
+      type: "transfer" as const,
       amount: amt,
       currency: trCurrency,
       date: trDate,
@@ -211,36 +262,17 @@ function TransactionsInner() {
       description:
         trDesc.trim() ||
         `Transfer to ${accMap.get(trTo)?.name ?? "account"}`,
-      tags: ["transfer"],
       notes: trNotes.trim() || undefined,
-    });
-
-    const fromAcc = accMap.get(trFrom);
-    const toAcc = accMap.get(trTo);
-    if (fromAcc) {
-      const delta = convertCurrency(amt, trCurrency, fromAcc.currency);
-      updateAccount(fromAcc.id, {
-        openingBalance:
-          fromAcc.type === "credit_card"
-            ? fromAcc.openingBalance + delta
-            : fromAcc.openingBalance - delta,
-      });
+    };
+    // Account balances are worked out from the transactions, so this is all it takes
+    if (editingTransfer) {
+      updateTransaction(editingTransfer.id, payload);
+      toast({ title: "Transfer updated", variant: "success" });
+    } else {
+      addTransaction({ ...payload, tags: ["transfer"] });
+      toast({ title: "Transfer recorded", variant: "success" });
     }
-    if (toAcc) {
-      const delta = convertCurrency(amt, trCurrency, toAcc.currency);
-      updateAccount(toAcc.id, {
-        openingBalance:
-          toAcc.type === "credit_card"
-            ? Math.max(0, toAcc.openingBalance - delta)
-            : toAcc.openingBalance + delta,
-      });
-    }
-
-    toast({ title: "Transfer recorded", variant: "success" });
     setTransferOpen(false);
-    setTrAmount("");
-    setTrDesc("");
-    setTrNotes("");
   };
 
   const handleExport = () => {
@@ -254,7 +286,13 @@ function TransactionsInner() {
         t.amount,
         t.currency,
         t.description,
-        t.accountId ? accMap.get(t.accountId)?.name ?? "" : "",
+        t.type === "transfer"
+          ? [t.fromAccountId, t.toAccountId]
+              .map((id) => (id ? accMap.get(id)?.name ?? "" : ""))
+              .join(" → ")
+          : t.accountId
+          ? accMap.get(t.accountId)?.name ?? ""
+          : "",
         t.tags.join(";"),
         t.notes ?? "",
       ])
@@ -340,7 +378,7 @@ function TransactionsInner() {
                   type="button"
                   onClick={() => {
                     setAddMenuOpen(false);
-                    setTransferOpen(true);
+                    openTransfer(null);
                   }}
                   className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm hover:bg-[var(--surface-hover)] cursor-pointer"
                 >
@@ -429,8 +467,19 @@ function TransactionsInner() {
         </div>
 
         <div className="inline-flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
-          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--success)]" />
-          Up to date
+          {saveStatus === "error" ? (
+            <>
+              <CloudOff className="h-3.5 w-3.5 text-[var(--danger)]" />
+              Not saved yet
+            </>
+          ) : saveStatus === "saving" ? (
+            "Saving..."
+          ) : (
+            <>
+              <CheckCircle2 className="h-3.5 w-3.5 text-[var(--success)]" />
+              Up to date
+            </>
+          )}
         </div>
       </div>
 
@@ -456,10 +505,10 @@ function TransactionsInner() {
             />
           </div>
 
-          {selectedIds.length > 0 && (
+          {visibleSelected.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-xs text-[var(--muted-foreground)] tabular-nums">
-                {selectedIds.length} selected
+                {visibleSelected.length} selected
               </span>
               <Button variant="danger" size="sm" onClick={handleBulkDelete}>
                 <Trash2 className="h-3.5 w-3.5" />
@@ -488,7 +537,7 @@ function TransactionsInner() {
             filterType === "transfer"
               ? {
                   label: "Record Transfer",
-                  onClick: () => setTransferOpen(true),
+                  onClick: () => openTransfer(null),
                   icon: Plus,
                 }
               : {
@@ -632,7 +681,17 @@ function TransactionsInner() {
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </Button>
-                          {tx.type !== "transfer" && (
+                          {tx.type === "transfer" ? (
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              title="Edit"
+                              aria-label="Edit entry"
+                              onClick={() => openTransfer(tx)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          ) : (
                             <Link href={`/expenses/new?edit=${tx.id}`}>
                               <Button
                                 variant="ghost"
@@ -668,7 +727,7 @@ function TransactionsInner() {
       <Modal
         open={transferOpen}
         onClose={() => setTransferOpen(false)}
-        title="Record Transfer"
+        title={editingTransfer ? "Edit Transfer" : "Record Transfer"}
         description="Move money between two of your accounts."
         maxWidth="md"
       >
@@ -710,10 +769,14 @@ function TransactionsInner() {
                 id="tr-from"
                 required
                 value={trFrom}
-                onChange={(e) => setTrFrom(e.target.value)}
+                onChange={(e) => {
+                  setTrFrom(e.target.value);
+                  const acc = accMap.get(e.target.value);
+                  if (acc && !editingTransfer) setTrCurrency(acc.currency);
+                }}
               >
                 <option value="">Select account</option>
-                {state.accounts.map((a) => (
+                {transferAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name} ({a.currency})
                   </option>
@@ -729,7 +792,7 @@ function TransactionsInner() {
                 onChange={(e) => setTrTo(e.target.value)}
               >
                 <option value="">Select account</option>
-                {state.accounts.map((a) => (
+                {transferAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name} ({a.currency})
                   </option>
@@ -738,11 +801,21 @@ function TransactionsInner() {
             </div>
           </div>
 
+          {transferAccounts.length < 2 && (
+            <p className="text-xs text-[var(--warning)]">
+              A transfer needs two accounts.{" "}
+              <Link href="/accounts" className="font-semibold underline">
+                Add an account
+              </Link>
+            </p>
+          )}
+
           <div className="space-y-1.5">
             <Label htmlFor="tr-date">Date</Label>
             <Input
               id="tr-date"
               type="date"
+              required
               value={trDate}
               onChange={(e) => setTrDate(e.target.value)}
             />
@@ -772,7 +845,9 @@ function TransactionsInner() {
             <Button type="button" variant="secondary" onClick={() => setTransferOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Record Transfer</Button>
+            <Button type="submit">
+              {editingTransfer ? "Save changes" : "Record Transfer"}
+            </Button>
           </div>
         </form>
       </Modal>

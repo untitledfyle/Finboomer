@@ -35,15 +35,18 @@ import { Button } from "@/components/ui/button";
 import { MoneyText } from "@/components/ui/money-text";
 import { CategoryBadgeIcon } from "@/components/ui/category-icon";
 import { ASSET_CLASSES } from "@/lib/constants";
-import { getEffectiveAssetValue } from "@/lib/calculations";
+import { computeWealthTotals } from "@/lib/calculations";
 import { convertCurrency, formatCurrency, formatDate } from "@/lib/formatters";
 import { currentMonthKey, cn } from "@/lib/utils";
 
 export default function DashboardPage() {
   const {
     state,
+    allState,
     members,
     activeProfileId,
+    accountBalances,
+    wealth,
     totalAssets,
     totalLiabilities,
     netWorth,
@@ -56,50 +59,39 @@ export default function DashboardPage() {
   const ym = currentMonthKey();
   const defaultMemberId = members.find((m) => m.isDefault)?.id ?? members[0]!.id;
 
+  const catMap = useMemo(
+    () => new Map(state.categories.map((c) => [c.id, c])),
+    [state.categories]
+  );
+
   const profileBreakdown = useMemo(() => {
     if (activeProfileId !== "all") return [];
     return members.map((m) => {
-      const assets = state.assets
-        .filter((a) => (a.profileId ?? defaultMemberId) === m.id)
-        .reduce(
-          (s, a) =>
-            s +
-            convertCurrency(
-              getEffectiveAssetValue(a),
-              a.currency,
-              baseCurrency,
-              fxRates
-            ),
-          0
-        );
-      const liabilities = state.liabilities
-        .filter((l) => (l.profileId ?? defaultMemberId) === m.id)
-        .reduce(
-          (s, l) =>
-            s +
-            convertCurrency(l.outstandingAmount, l.currency, baseCurrency, fxRates),
-          0
-        );
-      const spend = state.transactions
+      const own = <T extends { profileId?: string }>(items: T[]) =>
+        items.filter((i) => (i.profileId ?? defaultMemberId) === m.id);
+      const { assets, liabilities, netWorth } = computeWealthTotals({
+        accounts: own(state.accounts),
+        assets: own(state.assets),
+        liabilities: own(state.liabilities),
+        balances: accountBalances,
+        baseCurrency,
+        fxRates,
+      });
+      const spend = own(state.transactions)
         .filter(
           (t) =>
-            (t.profileId ?? defaultMemberId) === m.id &&
             t.date.startsWith(ym) &&
             t.type === "expense" &&
-            !t.isInternalTransfer
+            !t.isInternalTransfer &&
+            !(t.categoryId && catMap.get(t.categoryId)?.excludedFromTotals)
         )
         .reduce(
           (s, t) => s + convertCurrency(t.amount, t.currency, baseCurrency, fxRates),
           0
         );
-      return { member: m, assets, liabilities, netWorth: assets - liabilities, spend };
+      return { member: m, assets, liabilities, netWorth, spend };
     });
-  }, [activeProfileId, members, state.assets, state.liabilities, state.transactions, defaultMemberId, ym, baseCurrency, fxRates]);
-
-  const catMap = useMemo(
-    () => new Map(state.categories.map((c) => [c.id, c])),
-    [state.categories]
-  );
+  }, [activeProfileId, members, state.accounts, state.assets, state.liabilities, state.transactions, accountBalances, catMap, defaultMemberId, ym, baseCurrency, fxRates]);
 
   const monthCashFlow = useMemo(() => {
     let income = 0;
@@ -124,23 +116,15 @@ export default function DashboardPage() {
     return { income, expense, net, savingsRate };
   }, [state.transactions, ym, activeProfileId, defaultMemberId, catMap, baseCurrency, fxRates]);
 
-  const allocationSegments = useMemo(() => {
-    const totals: Record<string, number> = {};
-    for (const a of state.assets) {
-      const val = convertCurrency(
-        getEffectiveAssetValue(a),
-        a.currency,
-        baseCurrency,
-        fxRates
-      );
-      totals[a.category] = (totals[a.category] ?? 0) + val;
-    }
-    return ASSET_CLASSES.map((cls) => ({
-      ...cls,
-      value: totals[cls.id] ?? 0,
-      pct: totalAssets > 0 ? ((totals[cls.id] ?? 0) / totalAssets) * 100 : 0,
-    })).filter((s) => s.value > 0);
-  }, [state.assets, baseCurrency, fxRates, totalAssets]);
+  const allocationSegments = useMemo(
+    () =>
+      ASSET_CLASSES.map((cls) => ({
+        ...cls,
+        value: wealth.byClass[cls.id] ?? 0,
+        pct: totalAssets > 0 ? ((wealth.byClass[cls.id] ?? 0) / totalAssets) * 100 : 0,
+      })).filter((s) => s.value > 0),
+    [wealth.byClass, totalAssets]
+  );
 
   const recentTxs = useMemo(
     () =>
@@ -157,6 +141,13 @@ export default function DashboardPage() {
       ).length,
     [state.transactions]
   );
+
+  // Sample data replaces everything, so it's only offered when there is nothing to lose
+  const workspaceEmpty =
+    allState.accounts.length === 0 &&
+    allState.transactions.length === 0 &&
+    allState.assets.length === 0 &&
+    allState.liabilities.length === 0;
 
   const steps = [
     {
@@ -196,7 +187,7 @@ export default function DashboardPage() {
             Your complete wealth &amp; cash flow snapshot
           </p>
         </div>
-        {!state.seededDemo && state.assets.length === 0 && (
+        {workspaceEmpty && (
           <Button variant="secondary" onClick={loadDemoData}>
             <Database className="h-4 w-4" />
             Load sample data
@@ -329,7 +320,7 @@ export default function DashboardPage() {
                   )}
                   <span
                     className={cn(
-                      "text-sm font-medium truncate",
+                      "text-sm font-medium",
                       step.done && "text-[var(--muted-foreground)] line-through"
                     )}
                   >

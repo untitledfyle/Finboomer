@@ -282,6 +282,18 @@ export interface ImportBatch {
   createdAt: string;
 }
 
+export interface AssetTrade {
+  id: string;
+  profileId?: string;
+  assetId: string;
+  side: "BUY" | "SELL";
+  date: string;
+  quantity: number;
+  price: number;
+  accountId?: string;
+  createdAt: string;
+}
+
 export interface NotificationItem {
   id: string;
   title: string;
@@ -295,7 +307,10 @@ export interface AppState {
   members?: Member[];
   activeProfileId?: string;
   user: UserProfile;
+  /** The default member's financial profile. */
   financialProfile: FinancialProfile;
+  /** Financial profiles of the other members, keyed by member id. */
+  financialProfiles?: Record<string, FinancialProfile>;
   accounts: Account[];
   assets: Asset[];
   liabilities: Liability[];
@@ -311,6 +326,8 @@ export interface AppState {
   goals: Goal[];
   importBatches: ImportBatch[];
   notifications: NotificationItem[];
+  trades?: AssetTrade[];
+  /** Units of each currency per 1 unit of the base currency (base included as 1). */
   exchangeRates: Record<string, number>;
   lastFxSyncAt?: string;
   lastPortfolioPriceSyncAt?: string;

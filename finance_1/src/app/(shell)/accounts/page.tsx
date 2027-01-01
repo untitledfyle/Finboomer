@@ -19,7 +19,6 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MoneyText } from "@/components/ui/money-text";
 import { AccountModal } from "@/features/accounts/account-modal";
-import { computeAccountBalance } from "@/lib/calculations";
 import { convertCurrency } from "@/lib/formatters";
 import type { Account, AccountType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -34,7 +33,7 @@ const TYPE_META: Record<AccountType, { label: string; icon: typeof Landmark; gro
 };
 
 export default function AccountsPage() {
-  const { state, deleteAccount } = useStore();
+  const { state, accountBalances, deleteAccount } = useStore();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Account | null>(null);
   const baseCurrency = state.user.baseCurrency;
@@ -49,22 +48,11 @@ export default function AccountsPage() {
     return groups;
   }, [state.accounts]);
 
-  const balancesById = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const acc of state.accounts) {
-      map.set(
-        acc.id,
-        computeAccountBalance(acc, state.transactions, state.exchangeRates)
-      );
-    }
-    return map;
-  }, [state.accounts, state.transactions, state.exchangeRates]);
-
   const totals = useMemo(() => {
     let liquid = 0;
     let cardOutstanding = 0;
     for (const acc of state.accounts) {
-      const nativeBal = balancesById.get(acc.id) ?? acc.openingBalance;
+      const nativeBal = accountBalances[acc.id] ?? 0;
       const val = convertCurrency(
         nativeBal,
         acc.currency,
@@ -75,7 +63,7 @@ export default function AccountsPage() {
       else liquid += val;
     }
     return { liquid, cardOutstanding };
-  }, [state.accounts, balancesById, baseCurrency, state.exchangeRates]);
+  }, [state.accounts, accountBalances, baseCurrency, state.exchangeRates]);
 
   const openNew = () => {
     setEditing(null);
@@ -159,11 +147,7 @@ export default function AccountsPage() {
                   {items.map((acc) => {
                     const meta = TYPE_META[acc.type];
                     const Icon = meta.icon;
-                    const displayAmount =
-                      balancesById.get(acc.id) ??
-                      (acc.type === "broker"
-                        ? acc.uninvestedCash ?? acc.openingBalance
-                        : acc.openingBalance);
+                    const displayAmount = accountBalances[acc.id] ?? 0;
                     const utilization =
                       acc.type === "credit_card" && acc.creditLimit && acc.creditLimit > 0
                         ? Math.min(100, Math.max(0, (displayAmount / acc.creditLimit) * 100))

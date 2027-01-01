@@ -20,10 +20,11 @@ import { Input, Label } from "@/components/ui/input";
 import { MoneyText } from "@/components/ui/money-text";
 import { calculateFinancialHealth } from "@/lib/calculations";
 import { convertCurrency } from "@/lib/formatters";
+import type { FinancialProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export default function EssentialsPage() {
-  const { state, updateFinancialProfile } = useStore();
+  const { state, accountBalances, updateFinancialProfile } = useStore();
   const { toast } = useToast();
   const baseCurrency = state.user.baseCurrency;
   const rawProfile = state.financialProfile;
@@ -66,7 +67,7 @@ export default function EssentialsPage() {
         state.liabilities,
         baseCurrency,
         state.accounts,
-        state.transactions,
+        accountBalances,
         state.exchangeRates
       ),
     [
@@ -75,17 +76,21 @@ export default function EssentialsPage() {
       state.liabilities,
       baseCurrency,
       state.accounts,
-      state.transactions,
+      accountBalances,
       state.exchangeRates,
     ]
   );
+
+  /** Saves every amount in today's base currency, so they never end up in mixed currencies. */
+  const saveProfile = (patch: Partial<FinancialProfile>) =>
+    updateFinancialProfile({ ...profile, ...patch, inputCurrency: baseCurrency });
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const inc = Number(income) || 0;
     const exp = Number(expense) || 0;
     const sav = savings !== "" ? Number(savings) : Math.max(0, inc - exp);
-    updateFinancialProfile({
+    saveProfile({
       age: Number(age) || 30,
       monthlyIncome: inc,
       monthlyExpense: exp,
@@ -340,7 +345,7 @@ export default function EssentialsPage() {
                 type="number"
                 value={profile.monthlyIncome || ""}
                 onChange={(e) =>
-                  updateFinancialProfile({ monthlyIncome: Number(e.target.value) || 0 })
+                  saveProfile({ monthlyIncome: Number(e.target.value) || 0 })
                 }
                 placeholder="Enter income"
                 className="h-9 tabular-nums"
@@ -392,7 +397,7 @@ export default function EssentialsPage() {
                 type="number"
                 value={profile.termInsuranceCover || ""}
                 onChange={(e) =>
-                  updateFinancialProfile({
+                  saveProfile({
                     termInsuranceCover: Number(e.target.value) || 0,
                   })
                 }
@@ -450,7 +455,7 @@ export default function EssentialsPage() {
                 min={0}
                 value={profile.dependents}
                 onChange={(e) =>
-                  updateFinancialProfile({ dependents: Number(e.target.value) || 0 })
+                  saveProfile({ dependents: Number(e.target.value) || 0 })
                 }
                 className="h-9 tabular-nums"
               />
@@ -462,7 +467,7 @@ export default function EssentialsPage() {
                 type="number"
                 value={profile.healthInsuranceCover || ""}
                 onChange={(e) =>
-                  updateFinancialProfile({
+                  saveProfile({
                     healthInsuranceCover: Number(e.target.value) || 0,
                   })
                 }

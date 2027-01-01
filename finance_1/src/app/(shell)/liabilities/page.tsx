@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useState, useEffect, useMemo } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   CreditCard,
   Plus,
@@ -25,9 +25,10 @@ import { CURRENCIES, LIABILITY_TYPES } from "@/lib/constants";
 import { convertCurrency, formatDate } from "@/lib/formatters";
 import { downloadCSV } from "@/lib/csv-export";
 import type { CurrencyCode, Liability, LiabilityType } from "@/lib/types";
-import { todayISO } from "@/lib/utils";
+import { isValidISODate, todayISO } from "@/lib/utils";
 
 function LiabilitiesInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { state, addLiability, updateLiability, deleteLiability } = useStore();
   const { toast } = useToast();
@@ -53,6 +54,8 @@ function LiabilitiesInner() {
   useEffect(() => {
     if (searchParams.get("new") === "1" || searchParams.get("action") === "new") {
       openNew();
+      // Drop the parameter, so the same menu item works again and a reload doesn't reopen it
+      router.replace("/liabilities", { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -94,19 +97,22 @@ function LiabilitiesInner() {
   const totalOutstanding = useMemo(
     () =>
       state.liabilities.reduce(
-        (sum, l) => sum + convertCurrency(l.outstandingAmount, l.currency, baseCurrency),
+        (sum, l) =>
+          sum +
+          convertCurrency(l.outstandingAmount, l.currency, baseCurrency, state.exchangeRates),
         0
       ),
-    [state.liabilities, baseCurrency]
+    [state.liabilities, baseCurrency, state.exchangeRates]
   );
 
   const totalEmi = useMemo(
     () =>
       state.liabilities.reduce(
-        (sum, l) => sum + convertCurrency(l.monthlyEmi, l.currency, baseCurrency),
+        (sum, l) =>
+          sum + convertCurrency(l.monthlyEmi, l.currency, baseCurrency, state.exchangeRates),
         0
       ),
-    [state.liabilities, baseCurrency]
+    [state.liabilities, baseCurrency, state.exchangeRates]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -117,6 +123,19 @@ function LiabilitiesInner() {
         description: "Name, start date, and due date are required.",
         variant: "danger",
       });
+      return;
+    }
+
+    if (
+      !isValidISODate(startDate) ||
+      !isValidISODate(dueDate) ||
+      (firstEmiDate && !isValidISODate(firstEmiDate))
+    ) {
+      toast({ title: "Enter valid dates", variant: "danger" });
+      return;
+    }
+    if (dueDate < startDate) {
+      toast({ title: "The due date can't be before the start date", variant: "danger" });
       return;
     }
 

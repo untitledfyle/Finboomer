@@ -81,7 +81,8 @@ export default function ImportPage() {
   const [selectedBankId, setSelectedBankId] = useState(
     BANK_IMPORT_PRESETS[0]!.id
   );
-  const [selectedAccountId, setSelectedAccountId] = useState("");
+  // null until the user picks one, because "" means "Unassigned"
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
   const [fileName, setFileName] = useState("");
   const [assetPreview, setAssetPreview] =
@@ -126,7 +127,10 @@ export default function ImportPage() {
     [state.categories]
   );
 
-  const effectiveAccountId = selectedAccountId || state.accounts[0]?.id || "";
+  const effectiveAccountId =
+    selectedAccountId ??
+    (state.accounts.find((a) => a.type === "bank") ?? state.accounts[0])?.id ??
+    "";
 
   const clearPreview = () => {
     setFileName("");
@@ -473,9 +477,10 @@ export default function ImportPage() {
                 <Select
                   id="default-asset-class"
                   value={defaultAssetClass}
-                  onChange={(e) =>
-                    setDefaultAssetClass(e.target.value as AssetClass)
-                  }
+                  onChange={(e) => {
+                    setDefaultAssetClass(e.target.value as AssetClass);
+                    clearPreview();
+                  }}
                 >
                   {ASSET_CLASSES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -508,7 +513,10 @@ export default function ImportPage() {
                   <Select
                     id="bank-account"
                     value={effectiveAccountId}
-                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedAccountId(e.target.value);
+                      clearPreview();
+                    }}
                   >
                     <option value="">Unassigned</option>
                     {state.accounts.map((acc) => (
@@ -576,7 +584,10 @@ export default function ImportPage() {
                   <Select
                     aria-label="Default account"
                     value={effectiveAccountId}
-                    onChange={(e) => setSelectedAccountId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedAccountId(e.target.value);
+                      clearPreview();
+                    }}
                   >
                     <option value="">Unassigned</option>
                     {state.accounts.map((acc) => (

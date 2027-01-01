@@ -25,7 +25,7 @@ const COLORS = [
 ];
 
 export default function MoneySettingsPage() {
-  const { state, addCategory, updateCategory, deleteCategory } = useStore();
+  const { state, allState, addCategory, updateCategory, deleteCategory } = useStore();
   const { toast } = useToast();
 
   const [newName, setNewName] = useState("");
@@ -34,14 +34,14 @@ export default function MoneySettingsPage() {
 
   const usageCount = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const tx of state.transactions) {
+    for (const tx of allState.transactions) {
       if (tx.categoryId) map[tx.categoryId] = (map[tx.categoryId] ?? 0) + 1;
     }
     for (const b of state.budgets) {
       map[b.categoryId] = (map[b.categoryId] ?? 0) + 1;
     }
     return map;
-  }, [state.transactions, state.budgets]);
+  }, [allState.transactions, allState.budgets]);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +93,8 @@ export default function MoneySettingsPage() {
               <div>
                 <h2 className="text-sm font-semibold">Recurring payments</h2>
                 <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
-                  {state.recurringPayments.length} templates configured for rent, salary, and subscriptions
+                  {state.recurringPayments.length}{" "}
+                  {state.recurringPayments.length === 1 ? "template" : "templates"} configured for rent, salary, and subscriptions
                 </p>
               </div>
             </div>

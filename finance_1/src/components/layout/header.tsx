@@ -13,10 +13,12 @@ import {
   Settings,
   LogOut,
   CheckCheck,
+  CloudOff,
 } from "lucide-react";
 import { useTheme } from "@/components/providers/theme-provider";
 import { usePrivacy } from "@/components/providers/privacy-provider";
 import { useStore } from "@/components/providers/store-provider";
+import { useToast } from "@/components/providers/toast-provider";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -27,15 +29,42 @@ interface HeaderProps {
 export function Header({ onOpenMobileMenu }: HeaderProps) {
   const { theme, toggleTheme } = useTheme();
   const { privacyMode, togglePrivacy } = usePrivacy();
-  const { state, unreadNotifications, markAllNotificationsRead, resetSessionState } = useStore();
+  const {
+    state,
+    unreadNotifications,
+    markAllNotificationsRead,
+    resetSessionState,
+    saveStatus,
+    saveNow,
+  } = useStore();
+  const { toast } = useToast();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
 
   const handleSignOut = async () => {
     setProfileOpen(false);
     if (isSupabaseConfigured()) {
+      if (saveStatus !== "saved") {
+        const saved = await saveNow();
+        if (
+          !saved.ok &&
+          !window.confirm(
+            "Some changes could not be saved yet. Sign out anyway and lose them?"
+          )
+        ) {
+          return;
+        }
+      }
       const supabase = createClient();
-      await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        toast({
+          title: "Could not sign out",
+          description: "Check your internet connection and try again.",
+          variant: "danger",
+        });
+        return;
+      }
     }
     resetSessionState();
     window.location.href = "/login";
@@ -72,6 +101,16 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
 
       {/* Right-aligned global controls */}
       <div className="flex items-center gap-1.5 sm:gap-2">
+        {saveStatus === "error" && (
+          <button
+            type="button"
+            onClick={() => void saveNow()}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--danger-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--danger)] cursor-pointer"
+          >
+            <CloudOff className="h-3.5 w-3.5" />
+            Not saved · Retry
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleTheme}
@@ -207,14 +246,18 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
                 <Settings className="h-4 w-4 text-[var(--muted-foreground)]" />
                 Settings
               </Link>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer text-left"
-              >
-                <LogOut className="h-4 w-4 text-[var(--muted-foreground)]" />
-                Sign out
-              </button>
+              {/* Without an account there is nothing to sign out of, and this browser holds
+                  the only copy of the data */}
+              {isSupabaseConfigured() && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-[var(--foreground)] hover:bg-[var(--surface-hover)] cursor-pointer text-left"
+                >
+                  <LogOut className="h-4 w-4 text-[var(--muted-foreground)]" />
+                  Sign out
+                </button>
+              )}
             </div>
           )}
         </div>

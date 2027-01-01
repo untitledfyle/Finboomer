@@ -23,6 +23,7 @@ import { MoneyText } from "@/components/ui/money-text";
 import { ASSET_CLASSES, ASSET_CLASS_MAP } from "@/lib/constants";
 import { getEffectiveAssetValue } from "@/lib/calculations";
 import { convertCurrency, formatCurrency } from "@/lib/formatters";
+import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AssetClass, SipPlanItem } from "@/lib/types";
 import { cn, generateId } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ function AllocationInner() {
 
   const {
     state,
+    wealth,
     totalAssets,
     setAllocationTargets,
     setMonthlySipBudget,
@@ -63,19 +65,8 @@ function AllocationInner() {
     setTargetDraft(next);
   }, [state.allocationTargets]);
 
-  const actualByClass = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const a of state.assets) {
-      const val = convertCurrency(
-        getEffectiveAssetValue(a),
-        a.currency,
-        baseCurrency,
-        fxRates
-      );
-      map[a.category] = (map[a.category] ?? 0) + val;
-    }
-    return map;
-  }, [state.assets, baseCurrency, fxRates]);
+  // Money in accounts counts as cash, as it does in the totals
+  const actualByClass = wealth.byClass;
 
   const visibleClasses = useMemo(
     () =>
@@ -117,13 +108,9 @@ function AllocationInner() {
         convertCurrency(getEffectiveAssetValue(a), a.currency, baseCurrency, fxRates);
     }
     return Object.entries(map)
-      .map(([region, value]) => ({
-        region,
-        value: Math.round(value),
-        pct: totalAssets > 0 ? (value / totalAssets) * 100 : 0,
-      }))
+      .map(([region, value]) => ({ region, value: Math.round(value) }))
       .sort((a, b) => b.value - a.value);
-  }, [state.assets, baseCurrency, fxRates, totalAssets]);
+  }, [state.assets, baseCurrency, fxRates]);
 
   // SIP Plan state
   const [sipBudgetInput, setSipBudgetInput] = useState(
@@ -163,6 +150,15 @@ function AllocationInner() {
 
   const handleSaveSip = () => {
     if (!sipValid) return;
+    if (sipDraft.length === 0 && sipBudget > 0 && isSupabaseConfigured()) {
+      // The cloud keeps the budget together with the plan's instruments
+      toast({
+        title: "Add at least one instrument",
+        description: "The monthly budget is saved as part of the plan.",
+        variant: "warning",
+      });
+      return;
+    }
     setMonthlySipBudget(sipBudget);
     setSipPlanItems(sipDraft);
     toast({ title: "Saved", description: "Monthly SIP plan updated", variant: "success" });
