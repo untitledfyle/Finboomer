@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -9,13 +9,14 @@ import {
 } from 'react-native';
 import { useApp } from '@/context/AppContext';
 import {
+  getEntryCurrencies,
   getTodayIso,
+  isValidIsoDate,
   parseAmount,
   sanitizeDecimalInput,
-  SUPPORTED_ENTRY_CURRENCIES,
 } from '@/lib/currencies';
 import { spacing, useTheme } from '@/theme/colors';
-import type { CurrencyCode } from '@/types/finance';
+import type { SupportedCurrency } from '@/types/finance';
 import { SheetModal } from './SheetModal';
 
 interface TransferModalProps {
@@ -39,7 +40,7 @@ export function TransferModal({
   const [fromId, setFromId] = useState<string | undefined>(defaultFromAccountId);
   const [toId, setToId] = useState<string | undefined>(defaultToAccountId);
   const [rawAmount, setRawAmount] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>(
+  const [currency, setCurrency] = useState<SupportedCurrency>(
     baseCurrency === 'INR' ? 'INR' : 'AED'
   );
   const [date, setDate] = useState(getTodayIso());
@@ -47,8 +48,13 @@ export function TransferModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Fill defaults only when the sheet opens. A background sync replaces `accounts`, and
+  // resetting then would wipe whatever has been typed so far.
+  const wasVisible = useRef(false);
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (!justOpened) return;
     const primaryBank = accounts.find((a) => a.type === 'bank') ?? accounts[0];
     const fallbackTo =
       defaultToAccountId ??
@@ -56,7 +62,7 @@ export function TransferModal({
     setFromId(defaultFromAccountId ?? primaryBank?.id);
     setToId(fallbackTo);
     const destAcc = accounts.find((a) => a.id === fallbackTo);
-    if (destAcc && (destAcc.currency === 'INR' || destAcc.currency === 'AED')) {
+    if (destAcc) {
       setCurrency(destAcc.currency);
     } else {
       setCurrency(baseCurrency === 'INR' ? 'INR' : 'AED');
@@ -82,6 +88,12 @@ export function TransferModal({
       return;
     }
 
+    const txDate = date.trim() || getTodayIso();
+    if (!isValidIsoDate(txDate)) {
+      setError('Enter a real date as YYYY-MM-DD.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
@@ -95,7 +107,7 @@ export function TransferModal({
         toAccountId: toId,
         description: `${fromName} → ${toName}`,
         notes: notes.trim() || undefined,
-        date: date.trim() || getTodayIso(),
+        date: txDate,
         isInternalTransfer: true,
       });
       onClose();
@@ -183,7 +195,7 @@ export function TransferModal({
           <View style={styles.currencyField}>
             <Text style={[styles.label, { color: colors.textMuted }]}>Currency</Text>
             <View style={styles.currencyToggle}>
-              {SUPPORTED_ENTRY_CURRENCIES.map((code) => {
+              {getEntryCurrencies(currency).map((code) => {
                 const active = currency === code;
                 return (
                   <Pressable

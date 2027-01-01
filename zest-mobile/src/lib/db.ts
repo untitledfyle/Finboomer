@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { FALLBACK_CATEGORIES } from './categories';
 import type {
   Account,
   Asset,
@@ -21,9 +22,32 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
       const db = await SQLite.openDatabaseAsync(DB_NAME);
       await initSchema(db);
       return db;
-    })();
+    })().catch((err) => {
+      dbPromise = null; // allow a retry instead of caching the failure forever
+      throw err;
+    });
   }
   return dbPromise;
+}
+
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs database work one at a time. All calls share a single connection, so a save made
+ * while a sync is writing would otherwise fail with "cannot start a transaction within a
+ * transaction", or be rolled back together with it.
+ * Do not nest calls: a queued task must not wait on another queued task.
+ */
+function runQueued<T>(task: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+  const run = writeQueue.then(async () => task(await getDb()));
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+function runInTransaction(
+  task: (db: SQLite.SQLiteDatabase) => Promise<void>
+): Promise<void> {
+  return runQueued((db) => db.withTransactionAsync(() => task(db)));
 }
 
 async function initSchema(db: SQLite.SQLiteDatabase): Promise<void> {
@@ -156,14 +180,15 @@ export async function getMeta(key: string): Promise<string | null> {
 }
 
 export async function setMeta(key: string, value: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value]
+  await runQueued((db) =>
+    db.runAsync(
+      'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value]
+    )
   );
 }
 
-export async function loadLocalSnapshot(): Promise<{
+export interface LocalSnapshot {
   members: Member[];
   categories: Category[];
   accounts: Account[];
@@ -177,9 +202,13 @@ export async function loadLocalSnapshot(): Promise<{
   themeMode: 'light' | 'dark';
   reminderEnabled: boolean;
   pendingCount: number;
-}> {
-  const db = await getDb();
+}
 
+export function loadLocalSnapshot(): Promise<LocalSnapshot> {
+  return runQueued(readSnapshot);
+}
+
+async function readSnapshot(db: SQLite.SQLiteDatabase): Promise<LocalSnapshot> {
   const [
     memberRows,
     catRows,
@@ -416,9 +445,51 @@ async function enqueue(
   );
 }
 
+/**
+ * Drops references to a deleted record from queued upserts, mirroring the server's
+ * ON DELETE SET NULL. Otherwise those upserts fail their foreign key on every sync.
+ */
+async function clearQueuedReferences(
+  db: SQLite.SQLiteDatabase,
+  keys: string[],
+  deletedId: string
+): Promise<void> {
+  const rows = await db.getAllAsync<{ id: string; payload: string }>(
+    `SELECT id, payload FROM outbox
+     WHERE operation = 'upsert' AND entity IN ('transaction', 'asset')`
+  );
+  for (const row of rows) {
+    const payload = JSON.parse(row.payload) as Record<string, unknown>;
+    const stale = keys.filter((key) => payload[key] === deletedId);
+    if (stale.length === 0) continue;
+    for (const key of stale) delete payload[key];
+    await db.runAsync('UPDATE outbox SET payload = ? WHERE id = ?', [
+      JSON.stringify(payload),
+      row.id,
+    ]);
+  }
+}
+
+/**
+ * Before the first sync the UI shows FALLBACK_CATEGORIES without storing them. Store them
+ * ahead of the first category edit so the edit doesn't make the rest of the list vanish.
+ */
+async function seedCategoriesIfEmpty(db: SQLite.SQLiteDatabase): Promise<void> {
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM categories'
+  );
+  if (row && row.count > 0) return;
+  for (const c of FALLBACK_CATEGORIES) {
+    await db.runAsync(
+      `INSERT INTO categories (id, name, type, icon, color, is_default, excluded_from_totals)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [c.id, c.name, c.type, c.icon, c.color, c.isDefault ? 1 : 0, c.excludedFromTotals ? 1 : 0]
+    );
+  }
+}
+
 export async function saveLocalTransactionAndEnqueue(tx: Transaction): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync(
       `INSERT INTO transactions (
         id, profile_id, type, amount, currency, date, category_id, account_id,
@@ -462,16 +533,14 @@ export async function saveLocalTransactionAndEnqueue(tx: Transaction): Promise<v
 }
 
 export async function deleteLocalTransactionAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync('DELETE FROM transactions WHERE id = ?', [id]);
     await enqueue(db, id, 'transaction', 'delete', { id });
   });
 }
 
 export async function saveLocalAccountAndEnqueue(acc: Account): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync(
       `INSERT INTO accounts (
         id, profile_id, type, name, institution, last4, currency,
@@ -506,16 +575,19 @@ export async function saveLocalAccountAndEnqueue(acc: Account): Promise<void> {
 }
 
 export async function deleteLocalAccountAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync('DELETE FROM accounts WHERE id = ?', [id]);
+    await db.runAsync('UPDATE transactions SET account_id = NULL WHERE account_id = ?', [id]);
+    await db.runAsync('UPDATE transactions SET from_account_id = NULL WHERE from_account_id = ?', [id]);
+    await db.runAsync('UPDATE transactions SET to_account_id = NULL WHERE to_account_id = ?', [id]);
+    await db.runAsync('UPDATE assets SET account_id = NULL WHERE account_id = ?', [id]);
+    await clearQueuedReferences(db, ['accountId', 'fromAccountId', 'toAccountId'], id);
     await enqueue(db, id, 'account', 'delete', { id });
   });
 }
 
 export async function saveLocalAssetAndEnqueue(asset: Asset): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync(
       `INSERT INTO assets (
         id, profile_id, category, product_type, name, currency,
@@ -552,16 +624,14 @@ export async function saveLocalAssetAndEnqueue(asset: Asset): Promise<void> {
 }
 
 export async function deleteLocalAssetAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync('DELETE FROM assets WHERE id = ?', [id]);
     await enqueue(db, id, 'asset', 'delete', { id });
   });
 }
 
 export async function saveLocalBudgetAndEnqueue(budget: BudgetItem): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync(
       `INSERT INTO budgets (id, profile_id, month_year, category_id, planned_amount)
        VALUES (?, ?, ?, ?, ?)
@@ -582,16 +652,14 @@ export async function saveLocalBudgetAndEnqueue(budget: BudgetItem): Promise<voi
 }
 
 export async function deleteLocalBudgetAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync('DELETE FROM budgets WHERE id = ?', [id]);
     await enqueue(db, id, 'budget', 'delete', { id });
   });
 }
 
 export async function saveLocalGoalAndEnqueue(goal: Goal): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync(
       `INSERT INTO goals (
         id, profile_id, template, name, target_amount, currency,
@@ -623,16 +691,15 @@ export async function saveLocalGoalAndEnqueue(goal: Goal): Promise<void> {
 }
 
 export async function deleteLocalGoalAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
     await db.runAsync('DELETE FROM goals WHERE id = ?', [id]);
     await enqueue(db, id, 'goal', 'delete', { id });
   });
 }
 
 export async function saveLocalCategoryAndEnqueue(cat: Category): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
+    await seedCategoriesIfEmpty(db);
     await db.runAsync(
       `INSERT INTO categories (id, name, type, icon, color, is_default, excluded_from_totals)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -657,9 +724,17 @@ export async function saveLocalCategoryAndEnqueue(cat: Category): Promise<void> 
 }
 
 export async function deleteLocalCategoryAndEnqueue(id: string): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
+    await seedCategoriesIfEmpty(db);
     await db.runAsync('DELETE FROM categories WHERE id = ?', [id]);
+    await db.runAsync('UPDATE transactions SET category_id = NULL WHERE category_id = ?', [id]);
+    await db.runAsync(
+      `DELETE FROM outbox WHERE entity = 'budget' AND operation = 'upsert'
+         AND id IN (SELECT id FROM budgets WHERE category_id = ?)`,
+      [id]
+    );
+    await db.runAsync('DELETE FROM budgets WHERE category_id = ?', [id]);
+    await clearQueuedReferences(db, ['categoryId'], id);
     await enqueue(db, id, 'category', 'delete', { id });
   });
 }
@@ -687,10 +762,18 @@ export async function getOutboxEntries(): Promise<OutboxEntry[]> {
   }));
 }
 
-export async function removeOutboxEntry(id: string, entity: OutboxEntity): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM outbox WHERE id = ?', [id]);
+/**
+ * Clears a queue entry after it was pushed, unless the record was edited again while the
+ * request was in flight. In that case the newer change must stay queued.
+ */
+export async function removeOutboxEntry(entry: OutboxEntry): Promise<void> {
+  const { id, entity } = entry;
+  await runInTransaction(async (db) => {
+    const removed = await db.runAsync(
+      'DELETE FROM outbox WHERE id = ? AND operation = ? AND created_at = ? AND payload = ?',
+      [id, entry.operation, entry.createdAt, entry.payload]
+    );
+    if (removed.changes === 0) return;
     if (entity === 'transaction') {
       await db.runAsync('UPDATE transactions SET pending_sync = 0 WHERE id = ?', [id]);
     } else if (entity === 'asset') {
@@ -702,11 +785,18 @@ export async function removeOutboxEntry(id: string, entity: OutboxEntity): Promi
 }
 
 export async function markOutboxFailure(id: string, message: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?',
-    [message, id]
+  await runQueued((db) =>
+    db.runAsync('UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?', [
+      message,
+      id,
+    ])
   );
+}
+
+/** Ids with queued local changes; server rows must not overwrite or resurrect these. */
+async function getQueuedIds(db: SQLite.SQLiteDatabase): Promise<Set<string>> {
+  const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM outbox');
+  return new Set(rows.map((r) => r.id));
 }
 
 export async function replaceSyncedCache(input: {
@@ -720,8 +810,8 @@ export async function replaceSyncedCache(input: {
   baseCurrency: SupportedCurrency;
   exchangeRates: Record<string, number>;
 }): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(async (db) => {
+    const queued = await getQueuedIds(db);
     await db.runAsync('DELETE FROM members');
     for (const m of input.members) {
       await db.runAsync(
@@ -730,8 +820,9 @@ export async function replaceSyncedCache(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM categories WHERE id NOT IN (SELECT id FROM outbox WHERE entity = "category")');
+    await db.runAsync(`DELETE FROM categories WHERE id NOT IN (SELECT id FROM outbox WHERE entity = 'category')`);
     for (const c of input.categories) {
+      if (queued.has(c.id)) continue;
       await db.runAsync(
         `INSERT INTO categories (id, name, type, icon, color, is_default, excluded_from_totals)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -754,8 +845,9 @@ export async function replaceSyncedCache(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM accounts WHERE id NOT IN (SELECT id FROM outbox WHERE entity = "account")');
+    await db.runAsync(`DELETE FROM accounts WHERE id NOT IN (SELECT id FROM outbox WHERE entity = 'account')`);
     for (const a of input.accounts) {
+      if (queued.has(a.id)) continue;
       await db.runAsync(
         `INSERT INTO accounts (id, profile_id, type, name, institution, last4, currency, opening_balance, credit_limit, uninvested_cash, notes)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -786,8 +878,9 @@ export async function replaceSyncedCache(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM assets WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = "asset")');
+    await db.runAsync(`DELETE FROM assets WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = 'asset')`);
     for (const as of input.assets) {
+      if (queued.has(as.id)) continue;
       await db.runAsync(
         `INSERT INTO assets (
           id, profile_id, category, product_type, name, currency,
@@ -822,8 +915,9 @@ export async function replaceSyncedCache(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM goals WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = "goal")');
+    await db.runAsync(`DELETE FROM goals WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = 'goal')`);
     for (const g of input.goals) {
+      if (queued.has(g.id)) continue;
       await db.runAsync(
         `INSERT INTO goals (
           id, profile_id, template, name, target_amount, currency,
@@ -854,9 +948,10 @@ export async function replaceSyncedCache(input: {
     }
 
     await db.runAsync(
-      'DELETE FROM transactions WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = "transaction")'
+      `DELETE FROM transactions WHERE pending_sync = 0 AND id NOT IN (SELECT id FROM outbox WHERE entity = 'transaction')`
     );
     for (const t of input.transactions) {
+      if (queued.has(t.id)) continue;
       await db.runAsync(
         `INSERT INTO transactions (
           id, profile_id, type, amount, currency, date, category_id, account_id,
@@ -900,8 +995,9 @@ export async function replaceSyncedCache(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM budgets WHERE id NOT IN (SELECT id FROM outbox WHERE entity = "budget")');
+    await db.runAsync(`DELETE FROM budgets WHERE id NOT IN (SELECT id FROM outbox WHERE entity = 'budget')`);
     for (const b of input.budgets) {
+      if (queued.has(b.id)) continue;
       await db.runAsync(
         `INSERT INTO budgets (id, profile_id, month_year, category_id, planned_amount)
          VALUES (?, ?, ?, ?, ?)
@@ -929,10 +1025,11 @@ export async function replaceCategoriesAndAccounts(input: {
   categories: Category[];
   accounts: Account[];
 }): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM categories WHERE id NOT IN (SELECT id FROM outbox WHERE entity = "category")');
+  await runInTransaction(async (db) => {
+    const queued = await getQueuedIds(db);
+    await db.runAsync(`DELETE FROM categories WHERE id NOT IN (SELECT id FROM outbox WHERE entity = 'category')`);
     for (const c of input.categories) {
+      if (queued.has(c.id)) continue;
       await db.runAsync(
         `INSERT INTO categories (id, name, type, icon, color, is_default, excluded_from_totals)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -955,8 +1052,9 @@ export async function replaceCategoriesAndAccounts(input: {
       );
     }
 
-    await db.runAsync('DELETE FROM accounts WHERE id NOT IN (SELECT id FROM outbox WHERE entity = "account")');
+    await db.runAsync(`DELETE FROM accounts WHERE id NOT IN (SELECT id FROM outbox WHERE entity = 'account')`);
     for (const a of input.accounts) {
+      if (queued.has(a.id)) continue;
       await db.runAsync(
         `INSERT INTO accounts (id, profile_id, type, name, institution, last4, currency, opening_balance, credit_limit, uninvested_cash, notes)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -990,8 +1088,7 @@ export async function replaceCategoriesAndAccounts(input: {
 }
 
 export async function clearLocalUserData(): Promise<void> {
-  const db = await getDb();
-  await db.execAsync(`
+  await runQueued((db) => db.execAsync(`
     DELETE FROM members;
     DELETE FROM categories;
     DELETE FROM accounts;
@@ -1000,6 +1097,8 @@ export async function clearLocalUserData(): Promise<void> {
     DELETE FROM transactions;
     DELETE FROM budgets;
     DELETE FROM outbox;
-    DELETE FROM meta;
-  `);
+    DELETE FROM meta WHERE key NOT IN (
+      'theme_mode', 'reminder_enabled', 'sync_reminder_notification_id'
+    );
+  `));
 }

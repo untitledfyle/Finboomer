@@ -7,6 +7,7 @@ import {
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { spacing, useTheme } from '@/theme/colors';
 import { AccountModal } from './AccountModal';
 import { SheetModal } from './SheetModal';
@@ -15,6 +16,7 @@ import { TransferModal } from './TransferModal';
 export function FloatingAddButton() {
   const router = useRouter();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -69,6 +71,7 @@ export function FloatingAddButton() {
         style={({ pressed }) => [
           styles.fab,
           {
+            bottom: 78 + insets.bottom,
             backgroundColor: colors.primary,
             opacity: pressed ? 0.9 : 1,
           },
@@ -130,7 +133,6 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: 18,
-    bottom: 78,
     width: 54,
     height: 54,
     borderRadius: 99,

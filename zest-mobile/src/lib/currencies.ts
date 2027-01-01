@@ -25,6 +25,29 @@ export function getCurrencySymbol(currency: SupportedCurrency): string {
   return `${currency} `;
 }
 
+/** Entry currencies, plus the record's own currency so editing never silently changes it. */
+export function getEntryCurrencies(current?: SupportedCurrency): SupportedCurrency[] {
+  if (!current || SUPPORTED_ENTRY_CURRENCIES.some((c) => c === current)) {
+    return SUPPORTED_ENTRY_CURRENCIES;
+  }
+  return [current, ...SUPPORTED_ENTRY_CURRENCIES];
+}
+
+/**
+ * user_settings.exchange_rates is stored as "units of X per 1 unit of the base currency"
+ * without the base itself. Adding `base: 1` makes the table usable for any currency pair.
+ */
+export function normalizeExchangeRates(
+  rates: Record<string, number>,
+  base: SupportedCurrency
+): Record<string, number> {
+  return { ...rates, [base]: 1 };
+}
+
+/**
+ * `exchangeRates` holds units of each currency per 1 unit of a common base
+ * (see normalizeExchangeRates). Falls back to reference rates if either side is missing.
+ */
 export function convertCurrency(
   amount: number,
   from: SupportedCurrency,
@@ -33,9 +56,10 @@ export function convertCurrency(
 ): number {
   if (from === to) return amount;
 
-  const liveRateFromTo = exchangeRates?.[from];
-  if (liveRateFromTo && liveRateFromTo > 0) {
-    return amount / liveRateFromTo;
+  const liveFrom = exchangeRates?.[from];
+  const liveTo = exchangeRates?.[to];
+  if (liveFrom && liveTo && liveFrom > 0 && liveTo > 0) {
+    return (amount / liveFrom) * liveTo;
   }
 
   const fromRate = FALLBACK_RATE_TO_AED[from] ?? 1;
@@ -59,7 +83,8 @@ export function formatMoney(
     maximumFractionDigits: 2,
   }).format(abs);
 
-  const sign = amount < 0 ? '-' : showSign && amount > 0 ? '+' : '';
+  const roundsToZero = abs < 0.005;
+  const sign = roundsToZero ? '' : amount < 0 ? '-' : showSign ? '+' : '';
   return `${sign}${getCurrencySymbol(currency)}${formatted}`;
 }
 
@@ -92,6 +117,15 @@ export function getTodayIso(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/** True only for a real calendar date in YYYY-MM-DD form (rejects e.g. 2026-02-30). */
+export function isValidIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [y, m, d] = match.slice(1).map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d;
 }
 
 export function formatShortDate(isoDate: string): string {

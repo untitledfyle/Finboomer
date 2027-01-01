@@ -27,7 +27,6 @@ import { SheetModal } from '@/components/SheetModal';
 import { TopBar } from '@/components/TopBar';
 import { useApp } from '@/context/AppContext';
 import { SUPPORTED_ENTRY_CURRENCIES } from '@/lib/currencies';
-import { reschedule24HourSyncReminder } from '@/lib/notifications';
 import { spacing, useTheme } from '@/theme/colors';
 
 export default function MoreScreen() {
@@ -36,6 +35,7 @@ export default function MoreScreen() {
   const {
     session,
     transactions,
+    pendingCount,
     baseCurrency,
     setBaseCurrency,
     reminderEnabled,
@@ -47,11 +47,11 @@ export default function MoreScreen() {
 
   const [prefOpen, setPrefOpen] = useState(false);
 
-  const userEmail = session?.user?.email ?? 'Signed in';
+  const userEmail = session?.user?.email ?? (session ? 'Signed in' : 'Tap to sign in and sync');
   const userName =
     (session?.user?.user_metadata?.full_name as string | undefined) ||
-    userEmail.split('@')[0] ||
-    'Zest User';
+    session?.user?.email?.split('@')[0] ||
+    (session ? 'Zest User' : 'Signed out');
   const initial = userName.slice(0, 1).toUpperCase();
 
   const handleExportCsv = async () => {
@@ -69,7 +69,11 @@ export default function MoreScreen() {
   };
 
   const handleSignOut = () => {
-    Alert.alert('Sign out', 'Sign out and clear local cache on this device?', [
+    const warning =
+      pendingCount > 0
+        ? `${pendingCount} change${pendingCount === 1 ? ' has' : 's have'} not been synced and will be lost. `
+        : '';
+    Alert.alert('Sign out', `${warning}Sign out and clear local cache on this device?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign out',
@@ -80,6 +84,11 @@ export default function MoreScreen() {
         },
       },
     ]);
+  };
+
+  const handleClearCache = async () => {
+    const problem = await clearLocalCacheOnly();
+    if (problem) Alert.alert('Cache not cleared', problem);
   };
 
   const shortcuts = [
@@ -126,7 +135,7 @@ export default function MoreScreen() {
       >
         {/* Profile Card */}
         <Pressable
-          onPress={handleSignOut}
+          onPress={session ? handleSignOut : () => router.push('/sign-in')}
           style={[
             styles.profileCard,
             { backgroundColor: colors.surface, borderColor: colors.border },
@@ -218,7 +227,6 @@ export default function MoreScreen() {
               value={reminderEnabled}
               onValueChange={(v) => {
                 void setReminderEnabled(v);
-                if (v) void reschedule24HourSyncReminder();
               }}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
               thumbColor="#FFFFFF"
@@ -239,7 +247,7 @@ export default function MoreScreen() {
             onPress={() =>
               Alert.alert('Clear local cache', 'Re-download fresh data from Supabase?', [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Reset', style: 'destructive', onPress: () => void clearLocalCacheOnly() },
+                { text: 'Reset', style: 'destructive', onPress: () => void handleClearCache() },
               ])
             }
             style={[styles.listRow, { borderTopWidth: 1, borderTopColor: colors.border }]}
